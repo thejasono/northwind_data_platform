@@ -25,9 +25,9 @@ from scripts.ci.rules._shared.results import RuleFailureBucket
 FILES_TO_CHECK = [
     Path("docker-compose.tools.yaml"),
     Path(".env"),
-    Path(".env.example"),
+    Path(".env.local"),
     Path(".env.shared"),
-    Path(".env.prod.example"),
+    Path(".env.prod"),
 ]
 
 PREFERRED_URL_SCHEME_KEY = "PGADMIN_CONFIG_PREFERRED_URL_SCHEME"

@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 from scripts.ci.lib.reporting import report_failures
 
-FILES = (Path('.env.shared'), Path('.env.prod.example'))
+FILES = (Path('.env.shared'), Path('.env.prod'))
 FORBIDDEN_TOKENS = ('northwind',)
 
 

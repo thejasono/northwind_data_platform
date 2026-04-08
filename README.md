@@ -125,6 +125,16 @@ For full topology-specific troubleshooting and advanced flags, use:
 - GNU Make
 - POSIX shell (`bash` recommended; Windows users should use WSL/Git Bash)
 
+### GitHub Actions are disabled by default
+After cloning this repository, workflows may be disabled in your fork/repo until you enable them manually.
+
+To enable GitHub Actions:
+1. Go to `Settings` -> `Actions` in your GitHub repository.
+2. Set Actions permissions to `Allow all actions and reusable workflows`.
+3. Re-enable any disabled workflows.
+
+**Warning:** Enabling Actions resumes automatic workflow runs (for example on push, pull request, and scheduled jobs), which can trigger system update/validation automation.
+
 ### Python virtual environment bootstrap (required for local host-side commands)
 Local host-side workflows in this repository are standardized on a repo-local `.venv`.
 Run this once after cloning (and rerun any time dependencies change):
@@ -275,4 +285,3 @@ Use `docs/` for detailed testing procedures, runbooks, and deeper explanation of
 - `scripts/`: operational/CI/security/pipeline scripts.
 - `secrets/`: local/dev secret material and templates (handle as sensitive).
 - `tests/`: automated test suites and test fixtures.
-

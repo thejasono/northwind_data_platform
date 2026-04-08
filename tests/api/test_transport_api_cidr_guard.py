@@ -5,6 +5,11 @@ from types import SimpleNamespace
 import pytest
 
 
+@pytest.fixture
+def anyio_backend() -> str:
+    return "asyncio"
+
+
 def test_is_client_ip_allowed_matches_ipv4_and_ipv6():
     from app.middleware.transport import _is_client_ip_allowed
 

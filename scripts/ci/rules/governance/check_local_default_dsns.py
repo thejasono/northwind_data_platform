@@ -19,14 +19,6 @@ EXPECTED_DEFAULTS: dict[Path, tuple[str, ...]] = {
         "DB_PASSWORD=local-dev-postgres-password",
         "DB_NAME=northwind",
     ),
-    Path(".env.example"): (
-        "PROJECT_DATABASE_NAME=northwind",
-        "POSTGRES_DB=northwind",
-        "POSTGRES_PASSWORD=local-dev-postgres-password",
-        f"DATABASE_URL={EXPECTED_LOCAL_DSN}",
-        "DB_PASSWORD=local-dev-postgres-password",
-        "DB_NAME=northwind",
-    ),
     Path("docker-compose.yaml"): (
         "POSTGRES_DB: ${PROJECT_DATABASE_NAME:-northwind}",
         "POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-dev-postgres-password}",

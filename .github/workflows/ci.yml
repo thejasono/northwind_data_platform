@@ -373,6 +373,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
+      - name: Materialize CI env files
+        run: ./scripts/ci/bin/materialize_ci_env_files.sh
+
       # Install/select the requested Python runtime for this matrix leg.
       # Install/select the requested Python runtime for this specific matrix leg.
       - name: Set up Python
@@ -576,6 +579,9 @@ jobs:
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         # copy over the repo
 
+      - name: Materialize CI env files
+        run: ./scripts/ci/bin/materialize_ci_env_files.sh
+
       - name: Set up Python
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         # set up python
@@ -766,6 +772,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
+      - name: Materialize CI env files
+        run: ./scripts/ci/bin/materialize_ci_env_files.sh
+
       - name: Set up Python
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
@@ -797,6 +806,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Materialize CI env files
+        run: ./scripts/ci/bin/materialize_ci_env_files.sh
 
       - name: Set up Python
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
@@ -1013,6 +1025,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Materialize CI env files
+        run: ./scripts/ci/bin/materialize_ci_env_files.sh
 
       - name: Set up Python
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
