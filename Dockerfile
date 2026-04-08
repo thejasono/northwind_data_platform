@@ -1,5 +1,5 @@
 # Builder stage: creates a virtual environment and installs base app dependencies.
-FROM python:3.11-slim@sha256:d6e4d224f70f9e0172a06a3a2eba2f768eb146811a349278b38fff3a36463b47 AS builder
+FROM python:3.14-slim@sha256:5e59aae31ff0e87511226be8e2b94d78c58f05216efda3b07dbbed938ec8583b AS builder
 
 # Python runtime behavior:
 # - PYTHONDONTWRITEBYTECODE=1 avoids generating .pyc files in containers.
@@ -34,7 +34,7 @@ RUN pip install --upgrade pip \
     && pip install --no-cache-dir --require-hashes -r requirements.lock
 
 # Runtime stage: app services (init/api/scheduler) build from this content.
-FROM python:3.11-slim@sha256:d6e4d224f70f9e0172a06a3a2eba2f768eb146811a349278b38fff3a36463b47 AS runtime
+FROM python:3.14-slim@sha256:5e59aae31ff0e87511226be8e2b94d78c58f05216efda3b07dbbed938ec8583b AS runtime
 
 # Keep Python flags and virtualenv path consistent at runtime.
 # PATH includes /opt/venv/bin so installed CLIs (uvicorn, alembic, etc.) resolve.
