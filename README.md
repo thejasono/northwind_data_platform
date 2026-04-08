@@ -253,9 +253,6 @@ curl -i -H "X-API-Key: ${API_KEY}" http://localhost:8000/api/v1/protected/ping
 
 **Important:** Remote devices must not use `localhost`; use the API host's LAN IP or DNS name.
 
-### Architecture screenshots
-#### Full system map (portfolio view)
-![Platform system map](docs/assets/architecture/platform_system_map.png)
 
 
 ## 5) Docs and detailed system guidance
