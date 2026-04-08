@@ -9,8 +9,8 @@ jobs:
   patch-routine:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - name: Install deps
@@ -22,7 +22,7 @@ jobs:
       - name: Record maintenance note
         run: |
           echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) monthly maintenance run complete" >> artifacts/monthly-maintenance.log
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: monthly-maintenance-${{ github.run_id }}
           path: artifacts/monthly-maintenance.log
