@@ -1,0 +1,13 @@
+[Unit]
+Description=Northwind host firewall rollback on shutdown
+DefaultDependencies=no
+Before=shutdown.target reboot.target halt.target
+After=network.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/northwind/scripts/security/apply_firewall_policy.sh rollback
+TimeoutStartSec=30
+
+[Install]
+WantedBy=shutdown.target reboot.target halt.target

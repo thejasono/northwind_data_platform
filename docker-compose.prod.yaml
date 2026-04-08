@@ -1,0 +1,642 @@
+services:
+  db:
+    image: postgres:16@sha256:78df81b1442dcc764c1104154da7162635e40cfffe67579c42a1c1b96dfc209c
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB is required}
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 5432 -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-${PROJECT_DATABASE_NAME:?PROJECT_DATABASE_NAME is required when POSTGRES_DB is unset}}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    volumes:
+      - postgresql_data:/var/lib/postgresql/data
+      - ./northwind.sql:/app/northwind.sql:ro
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1G
+        reservations:
+          cpus: "0.25"
+          memory: 256M
+    networks:
+      - app
+
+  redis:
+    image: redis:7-alpine@sha256:8b81dd37ff027bec4e516d41acfbe9fe2460070dc6d4a4570a2ac5b9d59df065
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    restart: unless-stopped
+    expose:
+      - "6379"
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+        reservations:
+          cpus: "0.1"
+          memory: 64M
+    networks:
+      - app
+
+  api:
+    # Runtime image defaults to non-root (UID/GID 10001) via Dockerfile USER.
+    image: ${APP_IMAGE:?APP_IMAGE is required (use a digest-pinned image, e.g. ghcr.io/acme/template-api@sha256:...)}
+    command:
+      - /bin/bash
+      - -lc
+      - >-
+        exec /opt/venv/bin/uvicorn app.runtime.main:app
+        --host 0.0.0.0
+        --port 8000
+        --workers $${API_WORKER_COUNT}
+        --timeout-keep-alive $${API_KEEPALIVE_TIMEOUT_SECONDS}
+        --timeout-graceful-shutdown $${API_GRACEFUL_TIMEOUT_SECONDS}
+        --limit-max-requests $${API_MAX_REQUESTS}
+    user: "10001:10001"
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    environment:
+      ENV: "production"
+      PROJECT_DATABASE_NAME: ${PROJECT_DATABASE_NAME:?PROJECT_DATABASE_NAME is required}
+      PROJECT_RAW_SCHEMA_PREFIX: ${PROJECT_RAW_SCHEMA_PREFIX:-raw}
+      PROJECT_ANALYTICS_SCHEMA_PREFIX: ${PROJECT_ANALYTICS_SCHEMA_PREFIX:-analytics}
+      PROJECT_SERVICE_NAME: ${PROJECT_SERVICE_NAME:-backend-data-platform-api}
+      RAW_SCHEMA: ${RAW_SCHEMA:-${PROJECT_RAW_SCHEMA_PREFIX:-raw}}
+      ANALYTICS_SCHEMA: ${ANALYTICS_SCHEMA:-${PROJECT_ANALYTICS_SCHEMA_PREFIX:-analytics}}
+      SERVICE_NAME: ${SERVICE_NAME:-${PROJECT_SERVICE_NAME:-backend-data-platform-api}}
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
+      API_KEYS: ${API_KEYS-}
+      API_KEY_SECRET_PATH: ${API_KEY_SECRET_PATH-}
+      API_KEY_HASHES: ${API_KEY_HASHES-}
+      API_KEY_TABLE: ${API_KEY_TABLE-}
+      API_ROLE_SCOPES: ${API_ROLE_SCOPES:?API_ROLE_SCOPES is required}
+      API_KEY_RELOAD_SECONDS: ${API_KEY_RELOAD_SECONDS:-300}
+      API_WORKER_COUNT: ${API_WORKER_COUNT:-2}
+      API_GRACEFUL_TIMEOUT_SECONDS: ${API_GRACEFUL_TIMEOUT_SECONDS:-30}
+      API_KEEPALIVE_TIMEOUT_SECONDS: ${API_KEEPALIVE_TIMEOUT_SECONDS:-5}
+      API_MAX_REQUESTS: ${API_MAX_REQUESTS:-2000}
+      API_HEALTHCHECK_START_PERIOD: ${API_HEALTHCHECK_START_PERIOD:-45s}
+      RUN_MIGRATIONS_ON_STARTUP: "false"
+      READINESS_DOWNSTREAM_ENDPOINTS: ${READINESS_DOWNSTREAM_ENDPOINTS:-}
+      READINESS_DOWNSTREAM_TIMEOUT_SECONDS: ${READINESS_DOWNSTREAM_TIMEOUT_SECONDS:-2.0}
+      METRICS_ENABLED: ${METRICS_ENABLED:-false}
+      METRICS_EXPORTER: ${METRICS_EXPORTER:-otlp}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://otel-collector:4318}
+      OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: ${OTEL_EXPORTER_OTLP_METRICS_ENDPOINT:-http://otel-collector:4318/v1/metrics}
+      IDEMPOTENCY_ENABLED: "true"
+      IDEMPOTENCY_ENFORCE: "true"
+      REQUEST_SIZE_LIMIT_ENABLED: "true"
+      MAX_REQUEST_BYTES: ${MAX_REQUEST_BYTES:-1048576}
+      RATE_LIMIT_BACKEND: "redis"
+      RATE_LIMIT_REDIS_DSN: ${RATE_LIMIT_REDIS_DSN:?RATE_LIMIT_REDIS_DSN is required when RATE_LIMIT_BACKEND=redis}
+      TRANSPORT_ENFORCE_HTTPS: ${TRANSPORT_ENFORCE_HTTPS:?TRANSPORT_ENFORCE_HTTPS must be true in production}
+      TRUSTED_PROXY_ENABLED: ${TRUSTED_PROXY_ENABLED:?TRUSTED_PROXY_ENABLED is required}
+      TRUSTED_PROXY_SOURCES: ${TRUSTED_PROXY_SOURCES:?TRUSTED_PROXY_SOURCES is required when TRUSTED_PROXY_ENABLED=true}
+      TRANSPORT_REQUIRE_TRUSTED_PROXY_SOURCES: ${TRANSPORT_REQUIRE_TRUSTED_PROXY_SOURCES:-true}
+      TRANSPORT_HSTS_ENABLED: ${TRANSPORT_HSTS_ENABLED:?TRANSPORT_HSTS_ENABLED is required unless waived}
+      TRANSPORT_HSTS_WAIVED: ${TRANSPORT_HSTS_WAIVED:-false}
+      TRANSPORT_HSTS_MAX_AGE_SECONDS: ${TRANSPORT_HSTS_MAX_AGE_SECONDS:-31536000}
+      INGRESS_MTLS_REQUIRED: "true"
+      WAF_POLICY_VERSION: ${WAF_POLICY_VERSION:?WAF_POLICY_VERSION is required in production}
+      DDOS_PROTECTION_MODE: ${DDOS_PROTECTION_MODE:?DDOS_PROTECTION_MODE is required in production}
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+        reservations:
+          cpus: "0.25"
+          memory: 256M
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import httpx,sys;sys.exit(0 if httpx.get('http://localhost:8000/health', timeout=1).status_code < 400 else 1)",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: ${API_HEALTHCHECK_START_PERIOD:-45s}
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      otel-collector:
+        condition: service_started
+    networks:
+      - app
+
+  ingress:
+    image: nginx:1.27.5-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
+    depends_on:
+      - api
+    volumes:
+      - ./docker/nginx/api_ingress_tls.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./secrets/tls:/etc/nginx/certs:ro
+      - ./secrets/tls/client_ca.crt:/etc/nginx/certs/client_ca.crt:ro
+    ports:
+      - "443:443"
+    healthcheck:
+      test: ["CMD-SHELL", "nginx -t"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    networks:
+      - app
+
+  migrate:
+    # Migration container uses the same non-root runtime identity as api.
+    image: ${APP_IMAGE:?APP_IMAGE is required (use the exact same digest-pinned image as api, e.g. ghcr.io/acme/template-api@sha256:...)}
+    command: bash -lc "/opt/venv/bin/alembic upgrade head"
+    user: "10001:10001"
+    restart: "no"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    environment:
+      ENV: "production"
+      PROJECT_DATABASE_NAME: ${PROJECT_DATABASE_NAME:?PROJECT_DATABASE_NAME is required}
+      PROJECT_RAW_SCHEMA_PREFIX: ${PROJECT_RAW_SCHEMA_PREFIX:-raw}
+      PROJECT_ANALYTICS_SCHEMA_PREFIX: ${PROJECT_ANALYTICS_SCHEMA_PREFIX:-analytics}
+      PROJECT_SERVICE_NAME: ${PROJECT_SERVICE_NAME:-backend-data-platform-api}
+      RAW_SCHEMA: ${RAW_SCHEMA:-${PROJECT_RAW_SCHEMA_PREFIX:-raw}}
+      ANALYTICS_SCHEMA: ${ANALYTICS_SCHEMA:-${PROJECT_ANALYTICS_SCHEMA_PREFIX:-analytics}}
+      SERVICE_NAME: ${SERVICE_NAME:-${PROJECT_SERVICE_NAME:-backend-data-platform-api}}
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
+      API_KEYS: ${API_KEYS-}
+      API_KEY_SECRET_PATH: ${API_KEY_SECRET_PATH-}
+      API_KEY_HASHES: ${API_KEY_HASHES-}
+      API_KEY_TABLE: ${API_KEY_TABLE-}
+      API_ROLE_SCOPES: ${API_ROLE_SCOPES:?API_ROLE_SCOPES is required}
+      API_KEY_RELOAD_SECONDS: ${API_KEY_RELOAD_SECONDS:-300}
+      RUN_MIGRATIONS_ON_STARTUP: "false"
+      IDEMPOTENCY_ENABLED: "true"
+      IDEMPOTENCY_ENFORCE: "true"
+      REQUEST_SIZE_LIMIT_ENABLED: "true"
+      MAX_REQUEST_BYTES: ${MAX_REQUEST_BYTES:-1048576}
+      RATE_LIMIT_BACKEND: "redis"
+      RATE_LIMIT_REDIS_DSN: ${RATE_LIMIT_REDIS_DSN:?RATE_LIMIT_REDIS_DSN is required when RATE_LIMIT_BACKEND=redis}
+      TRANSPORT_ENFORCE_HTTPS: ${TRANSPORT_ENFORCE_HTTPS:?TRANSPORT_ENFORCE_HTTPS must be true in production}
+      TRUSTED_PROXY_ENABLED: ${TRUSTED_PROXY_ENABLED:?TRUSTED_PROXY_ENABLED is required}
+      TRUSTED_PROXY_SOURCES: ${TRUSTED_PROXY_SOURCES:?TRUSTED_PROXY_SOURCES is required when TRUSTED_PROXY_ENABLED=true}
+      TRANSPORT_REQUIRE_TRUSTED_PROXY_SOURCES: ${TRANSPORT_REQUIRE_TRUSTED_PROXY_SOURCES:-true}
+      TRANSPORT_HSTS_ENABLED: ${TRANSPORT_HSTS_ENABLED:?TRANSPORT_HSTS_ENABLED is required unless waived}
+      TRANSPORT_HSTS_WAIVED: ${TRANSPORT_HSTS_WAIVED:-false}
+      TRANSPORT_HSTS_MAX_AGE_SECONDS: ${TRANSPORT_HSTS_MAX_AGE_SECONDS:-31536000}
+      INGRESS_MTLS_REQUIRED: ${INGRESS_MTLS_REQUIRED:?INGRESS_MTLS_REQUIRED must be true in production}
+      WAF_POLICY_VERSION: ${WAF_POLICY_VERSION:?WAF_POLICY_VERSION is required in production}
+      DDOS_PROTECTION_MODE: ${DDOS_PROTECTION_MODE:?DDOS_PROTECTION_MODE is required in production}
+    profiles: ["migration"]
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+        reservations:
+          cpus: "0.1"
+          memory: 128M
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    networks:
+      - app
+
+
+
+  ingest:
+    image: ${APP_IMAGE:?APP_IMAGE is required (use the exact same digest-pinned image as api)}
+    command:
+      - bash
+      - -lc
+      - >-
+        /opt/venv/bin/python -m scripts.pipeline.run_nightly
+        --dsn "${DATABASE_URL}"
+        --allow-rerun
+        --run-id "${RUN_ID:?RUN_ID is required}"
+        --run-date "${RUN_DATE:?RUN_DATE is required}"
+        --skip-dbt
+    user: "10001:10001"
+    restart: "no"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    environment:
+      ENV: "production"
+      PROJECT_DATABASE_NAME: ${PROJECT_DATABASE_NAME:?PROJECT_DATABASE_NAME is required}
+      PROJECT_RAW_SCHEMA_PREFIX: ${PROJECT_RAW_SCHEMA_PREFIX:-raw}
+      PROJECT_ANALYTICS_SCHEMA_PREFIX: ${PROJECT_ANALYTICS_SCHEMA_PREFIX:-analytics}
+      PROJECT_SERVICE_NAME: ${PROJECT_SERVICE_NAME:-backend-data-platform-api}
+      RAW_SCHEMA: ${RAW_SCHEMA:-${PROJECT_RAW_SCHEMA_PREFIX:-raw}}
+      ANALYTICS_SCHEMA: ${ANALYTICS_SCHEMA:-${PROJECT_ANALYTICS_SCHEMA_PREFIX:-analytics}}
+      SERVICE_NAME: ${SERVICE_NAME:-${PROJECT_SERVICE_NAME:-backend-data-platform-api}}
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
+      DBT_PROFILES_DIR: /app
+      API_KEYS: ${API_KEYS-}
+      API_KEY_SECRET_PATH: ${API_KEY_SECRET_PATH-}
+      API_KEY_HASHES: ${API_KEY_HASHES-}
+      API_KEY_TABLE: ${API_KEY_TABLE-}
+      API_ROLE_SCOPES: ${API_ROLE_SCOPES:?API_ROLE_SCOPES is required}
+      API_KEY_RELOAD_SECONDS: ${API_KEY_RELOAD_SECONDS:-300}
+      RUN_MIGRATIONS_ON_STARTUP: "false"
+      IDEMPOTENCY_ENABLED: "true"
+      IDEMPOTENCY_ENFORCE: "true"
+      REQUEST_SIZE_LIMIT_ENABLED: "true"
+      MAX_REQUEST_BYTES: ${MAX_REQUEST_BYTES:-1048576}
+      RATE_LIMIT_BACKEND: "redis"
+      RATE_LIMIT_REDIS_DSN: ${RATE_LIMIT_REDIS_DSN:?RATE_LIMIT_REDIS_DSN is required when RATE_LIMIT_BACKEND=redis}
+      TRANSPORT_ENFORCE_HTTPS: ${TRANSPORT_ENFORCE_HTTPS:?TRANSPORT_ENFORCE_HTTPS must be true in production}
+      TRUSTED_PROXY_ENABLED: ${TRUSTED_PROXY_ENABLED:?TRUSTED_PROXY_ENABLED is required}
+      TRUSTED_PROXY_SOURCES: ${TRUSTED_PROXY_SOURCES:?TRUSTED_PROXY_SOURCES is required when TRUSTED_PROXY_ENABLED=true}
+      TRANSPORT_REQUIRE_TRUSTED_PROXY_SOURCES: ${TRANSPORT_REQUIRE_TRUSTED_PROXY_SOURCES:-true}
+      TRANSPORT_HSTS_ENABLED: ${TRANSPORT_HSTS_ENABLED:?TRANSPORT_HSTS_ENABLED is required unless waived}
+      TRANSPORT_HSTS_WAIVED: ${TRANSPORT_HSTS_WAIVED:-false}
+      TRANSPORT_HSTS_MAX_AGE_SECONDS: ${TRANSPORT_HSTS_MAX_AGE_SECONDS:-31536000}
+      INGRESS_MTLS_REQUIRED: ${INGRESS_MTLS_REQUIRED:?INGRESS_MTLS_REQUIRED must be true in production}
+      WAF_POLICY_VERSION: ${WAF_POLICY_VERSION:?WAF_POLICY_VERSION is required in production}
+      DDOS_PROTECTION_MODE: ${DDOS_PROTECTION_MODE:?DDOS_PROTECTION_MODE is required in production}
+    profiles: ["pipeline"]
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - app
+
+  dbt_run:
+    image: ${DBT_IMAGE:?DBT_IMAGE is required (use a digest-pinned dbt image that matches the deployed dbt project)}
+    command:
+      - /opt/venv/bin/python
+      - -m
+      - scripts.pipeline.run_dbt_job
+      - --dsn
+      - ${DATABASE_URL:?DATABASE_URL is required}
+      - --run-id
+      - ${RUN_ID:?RUN_ID is required}
+      - --run-date
+      - ${RUN_DATE:?RUN_DATE is required}
+      - --raw-schema
+      - ${RAW_SCHEMA:-${PROJECT_RAW_SCHEMA_PREFIX:-raw}}
+      - --project-dir
+      - .
+      - --profiles-dir
+      - .
+    user: "10001:10001"
+    restart: "no"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    environment:
+      PATH: /opt/venv/bin:/usr/local/bin:/usr/bin:/bin
+      ENV: "production"
+      PROJECT_DATABASE_NAME: ${PROJECT_DATABASE_NAME:?PROJECT_DATABASE_NAME is required}
+      PROJECT_RAW_SCHEMA_PREFIX: ${PROJECT_RAW_SCHEMA_PREFIX:-raw}
+      PROJECT_ANALYTICS_SCHEMA_PREFIX: ${PROJECT_ANALYTICS_SCHEMA_PREFIX:-analytics}
+      PROJECT_SERVICE_NAME: ${PROJECT_SERVICE_NAME:-backend-data-platform-api}
+      RAW_SCHEMA: ${RAW_SCHEMA:-${PROJECT_RAW_SCHEMA_PREFIX:-raw}}
+      ANALYTICS_SCHEMA: ${ANALYTICS_SCHEMA:-${PROJECT_ANALYTICS_SCHEMA_PREFIX:-analytics}}
+      SERVICE_NAME: ${SERVICE_NAME:-${PROJECT_SERVICE_NAME:-backend-data-platform-api}}
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
+      DBT_PROFILES_DIR: /app
+      DBT_TARGET_PATH: /tmp/app/dbt_target
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      DB_NAME: ${PROJECT_DATABASE_NAME:?PROJECT_DATABASE_NAME is required}
+      API_KEYS: ${API_KEYS-}
+      API_KEY_SECRET_PATH: ${API_KEY_SECRET_PATH-}
+      API_KEY_HASHES: ${API_KEY_HASHES-}
+      API_KEY_TABLE: ${API_KEY_TABLE-}
+      API_ROLE_SCOPES: ${API_ROLE_SCOPES:?API_ROLE_SCOPES is required}
+      API_KEY_RELOAD_SECONDS: ${API_KEY_RELOAD_SECONDS:-300}
+      RUN_MIGRATIONS_ON_STARTUP: "false"
+      IDEMPOTENCY_ENABLED: "true"
+      IDEMPOTENCY_ENFORCE: "true"
+      REQUEST_SIZE_LIMIT_ENABLED: "true"
+      MAX_REQUEST_BYTES: ${MAX_REQUEST_BYTES:-1048576}
+      RATE_LIMIT_BACKEND: "redis"
+      RATE_LIMIT_REDIS_DSN: ${RATE_LIMIT_REDIS_DSN:?RATE_LIMIT_REDIS_DSN is required when RATE_LIMIT_BACKEND=redis}
+      TRANSPORT_ENFORCE_HTTPS: ${TRANSPORT_ENFORCE_HTTPS:?TRANSPORT_ENFORCE_HTTPS must be true in production}
+      TRUSTED_PROXY_ENABLED: ${TRUSTED_PROXY_ENABLED:?TRUSTED_PROXY_ENABLED is required}
+      TRUSTED_PROXY_SOURCES: ${TRUSTED_PROXY_SOURCES:?TRUSTED_PROXY_SOURCES is required when TRUSTED_PROXY_ENABLED=true}
+      TRANSPORT_REQUIRE_TRUSTED_PROXY_SOURCES: ${TRANSPORT_REQUIRE_TRUSTED_PROXY_SOURCES:-true}
+      TRANSPORT_HSTS_ENABLED: ${TRANSPORT_HSTS_ENABLED:?TRANSPORT_HSTS_ENABLED is required unless waived}
+      TRANSPORT_HSTS_WAIVED: ${TRANSPORT_HSTS_WAIVED:-false}
+      TRANSPORT_HSTS_MAX_AGE_SECONDS: ${TRANSPORT_HSTS_MAX_AGE_SECONDS:-31536000}
+      INGRESS_MTLS_REQUIRED: ${INGRESS_MTLS_REQUIRED:?INGRESS_MTLS_REQUIRED must be true in production}
+      WAF_POLICY_VERSION: ${WAF_POLICY_VERSION:?WAF_POLICY_VERSION is required in production}
+      DDOS_PROTECTION_MODE: ${DDOS_PROTECTION_MODE:?DDOS_PROTECTION_MODE is required in production}
+      DBT_LOG_FORMAT: ${DBT_LOG_FORMAT:-text}
+      DBT_LOG_LEVEL: ${DBT_LOG_LEVEL:-info}
+      DBT_RUN_SELECTION_MODE: ${DBT_RUN_SELECTION_MODE:-single}
+      DBT_RANGE_START_DATE: ${DBT_RANGE_START_DATE:-}
+      DBT_RANGE_END_DATE: ${DBT_RANGE_END_DATE:-}
+    profiles: ["pipeline"]
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - app
+
+  dbt_smoke:
+    image: ${DBT_IMAGE:?DBT_IMAGE is required (use the same digest-pinned dbt image as dbt_run)}
+    command:
+      - bash
+      - -lc
+      - >-
+        PATH="/opt/venv/bin:$${PATH}" scripts/dbt/dbt_stream.sh test --project-dir . --profiles-dir .
+        --select tag:prod_smoke
+        --vars '{"run_id":"${RUN_ID:?RUN_ID is required}","run_date":"${RUN_DATE:?RUN_DATE is required}","raw_schema":"${RAW_SCHEMA:-${PROJECT_RAW_SCHEMA_PREFIX:-raw}}","dbt_run_selection_mode":"${DBT_RUN_SELECTION_MODE:-single}","dbt_range_start_date":"${DBT_RANGE_START_DATE:-}","dbt_range_end_date":"${DBT_RANGE_END_DATE:-}"}'
+    user: "10001:10001"
+    restart: "no"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    environment:
+      ENV: "production"
+      PROJECT_DATABASE_NAME: ${PROJECT_DATABASE_NAME:?PROJECT_DATABASE_NAME is required}
+      PROJECT_RAW_SCHEMA_PREFIX: ${PROJECT_RAW_SCHEMA_PREFIX:-raw}
+      PROJECT_ANALYTICS_SCHEMA_PREFIX: ${PROJECT_ANALYTICS_SCHEMA_PREFIX:-analytics}
+      PROJECT_SERVICE_NAME: ${PROJECT_SERVICE_NAME:-backend-data-platform-api}
+      RAW_SCHEMA: ${RAW_SCHEMA:-${PROJECT_RAW_SCHEMA_PREFIX:-raw}}
+      ANALYTICS_SCHEMA: ${ANALYTICS_SCHEMA:-${PROJECT_ANALYTICS_SCHEMA_PREFIX:-analytics}}
+      SERVICE_NAME: ${SERVICE_NAME:-${PROJECT_SERVICE_NAME:-backend-data-platform-api}}
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
+      DBT_PROFILES_DIR: /app
+      DBT_TARGET_PATH: /tmp/app/dbt_target
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      DB_NAME: ${PROJECT_DATABASE_NAME:?PROJECT_DATABASE_NAME is required}
+      DBT_LOG_FORMAT: ${DBT_LOG_FORMAT:-text}
+      DBT_LOG_LEVEL: ${DBT_LOG_LEVEL:-info}
+      DBT_RUN_SELECTION_MODE: ${DBT_RUN_SELECTION_MODE:-single}
+      DBT_RANGE_START_DATE: ${DBT_RANGE_START_DATE:-}
+      DBT_RANGE_END_DATE: ${DBT_RANGE_END_DATE:-}
+    profiles: ["pipeline"]
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - app
+
+  observability_state:
+    image: ${APP_IMAGE:?APP_IMAGE is required (use the exact same digest-pinned image as api)}
+    command:
+      - bash
+      - -lc
+      - >-
+        /opt/venv/bin/python -m scripts.ops.write_pipeline_observability_metrics
+        --dsn "${DATABASE_URL}"
+        --run-id "${RUN_ID:?RUN_ID is required}"
+        --run-date "${RUN_DATE:?RUN_DATE is required}"
+        --raw-schema "${RAW_SCHEMA:-${PROJECT_RAW_SCHEMA_PREFIX:-raw}}"
+        --output /var/lib/node_exporter/textfile_collector/pipeline_run.prom
+    user: "10001:10001"
+    restart: "no"
+    environment:
+      ENV: "production"
+      PROJECT_DATABASE_NAME: ${PROJECT_DATABASE_NAME:?PROJECT_DATABASE_NAME is required}
+      PROJECT_RAW_SCHEMA_PREFIX: ${PROJECT_RAW_SCHEMA_PREFIX:-raw}
+      PROJECT_ANALYTICS_SCHEMA_PREFIX: ${PROJECT_ANALYTICS_SCHEMA_PREFIX:-analytics}
+      RAW_SCHEMA: ${RAW_SCHEMA:-${PROJECT_RAW_SCHEMA_PREFIX:-raw}}
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
+    volumes:
+      - node_exporter_textfile:/var/lib/node_exporter/textfile_collector
+    profiles: ["pipeline"]
+    depends_on:
+      node_exporter_textfile_init:
+        condition: service_completed_successfully
+      db:
+        condition: service_healthy
+    networks:
+      - app
+
+  node_exporter_textfile_init:
+    image: busybox:1.36.1@sha256:b9598f8c98e24d0ad42c1742c32516772c3aa2151011ebaf639089bd18c605b8
+    user: "0:0"
+    command:
+      - sh
+      - -c
+      - chown 10001:10001 /var/lib/node_exporter/textfile_collector && chmod 0775 /var/lib/node_exporter/textfile_collector
+    volumes:
+      - node_exporter_textfile:/var/lib/node_exporter/textfile_collector
+    restart: "no"
+    networks:
+      - app
+
+  daily_activity_generator:
+    image: ${APP_IMAGE:?APP_IMAGE is required (use a digest-pinned image, e.g. ghcr.io/acme/template-api@sha256:...)}
+    command:
+      - /bin/sh
+      - -lc
+      - /opt/venv/bin/python -m scripts.pipeline.simulate_app_day --dsn "$DATABASE_URL" --run-date "$${RUN_DATE:-$$(date -u +%F)}"
+    depends_on:
+      node_exporter_textfile_init:
+        condition: service_completed_successfully
+    environment:
+      ENV: "production"
+      PROJECT_DATABASE_NAME: ${PROJECT_DATABASE_NAME:?PROJECT_DATABASE_NAME is required}
+      PROJECT_RAW_SCHEMA_PREFIX: ${PROJECT_RAW_SCHEMA_PREFIX:-raw}
+      PROJECT_ANALYTICS_SCHEMA_PREFIX: ${PROJECT_ANALYTICS_SCHEMA_PREFIX:-analytics}
+      PROJECT_SERVICE_NAME: ${PROJECT_SERVICE_NAME:-backend-data-platform-api}
+      RAW_SCHEMA: ${RAW_SCHEMA:-${PROJECT_RAW_SCHEMA_PREFIX:-raw}}
+      ANALYTICS_SCHEMA: ${ANALYTICS_SCHEMA:-${PROJECT_ANALYTICS_SCHEMA_PREFIX:-analytics}}
+      SERVICE_NAME: ${SERVICE_NAME:-${PROJECT_SERVICE_NAME:-backend-data-platform-api}}
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
+      API_KEYS: ${API_KEYS-}
+      API_KEY_SECRET_PATH: ${API_KEY_SECRET_PATH-}
+      API_KEY_HASHES: ${API_KEY_HASHES-}
+      API_KEY_TABLE: ${API_KEY_TABLE-}
+      API_ROLE_SCOPES: ${API_ROLE_SCOPES:?API_ROLE_SCOPES is required}
+      API_KEY_RELOAD_SECONDS: ${API_KEY_RELOAD_SECONDS:-300}
+      RUN_MIGRATIONS_ON_STARTUP: "false"
+      IDEMPOTENCY_ENABLED: "true"
+      IDEMPOTENCY_ENFORCE: "true"
+      REQUEST_SIZE_LIMIT_ENABLED: "true"
+      MAX_REQUEST_BYTES: ${MAX_REQUEST_BYTES:-1048576}
+      RATE_LIMIT_BACKEND: "redis"
+      RATE_LIMIT_REDIS_DSN: ${RATE_LIMIT_REDIS_DSN:?RATE_LIMIT_REDIS_DSN is required when RATE_LIMIT_BACKEND=redis}
+      TRANSPORT_ENFORCE_HTTPS: ${TRANSPORT_ENFORCE_HTTPS:?TRANSPORT_ENFORCE_HTTPS must be true in production}
+      TRUSTED_PROXY_ENABLED: ${TRUSTED_PROXY_ENABLED:?TRUSTED_PROXY_ENABLED is required}
+      TRUSTED_PROXY_SOURCES: ${TRUSTED_PROXY_SOURCES:?TRUSTED_PROXY_SOURCES is required when TRUSTED_PROXY_ENABLED=true}
+      TRANSPORT_REQUIRE_TRUSTED_PROXY_SOURCES: ${TRANSPORT_REQUIRE_TRUSTED_PROXY_SOURCES:-true}
+      TRANSPORT_HSTS_ENABLED: ${TRANSPORT_HSTS_ENABLED:?TRANSPORT_HSTS_ENABLED is required unless waived}
+      TRANSPORT_HSTS_WAIVED: ${TRANSPORT_HSTS_WAIVED:-false}
+      TRANSPORT_HSTS_MAX_AGE_SECONDS: ${TRANSPORT_HSTS_MAX_AGE_SECONDS:-31536000}
+      INGRESS_MTLS_REQUIRED: ${INGRESS_MTLS_REQUIRED:?INGRESS_MTLS_REQUIRED must be true in production}
+      WAF_POLICY_VERSION: ${WAF_POLICY_VERSION:?WAF_POLICY_VERSION is required in production}
+      DDOS_PROTECTION_MODE: ${DDOS_PROTECTION_MODE:?DDOS_PROTECTION_MODE is required in production}
+      ACTIVITY_METRICS_PATH: /var/lib/node_exporter/textfile_collector/daily_activity.prom
+      ACTIVITY_STATSD_ADDR: statsd:8125
+    volumes:
+      - node_exporter_textfile:/var/lib/node_exporter/textfile_collector
+    networks:
+      - app
+
+  prometheus:
+    image: prom/prometheus:v2.52.0@sha256:5c435642ca4d8427ca26f4901c11114023004709037880cd7860d5b7176aa731
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/rules:/etc/prometheus/rules:ro
+    ports:
+      - "9090:9090"
+    expose:
+      - "9090"
+    networks:
+      - app
+
+  otel-collector:
+    image: ${OTEL_COLLECTOR_IMAGE:?OTEL_COLLECTOR_IMAGE is required}
+    command:
+      - --config=/etc/otelcol-contrib/config.yaml
+    volumes:
+      - ./otel-collector-config.yaml:/etc/otelcol-contrib/config.yaml:ro
+    expose:
+      - "4318"
+      - "9464"
+    depends_on:
+      tempo:
+        condition: service_started
+    networks:
+      - app
+
+  tempo:
+    image: ${TEMPO_IMAGE:?TEMPO_IMAGE is required}
+    command:
+      - -config.file=/etc/tempo/tempo.yaml
+    volumes:
+      - ./tempo/tempo.yaml:/etc/tempo/tempo.yaml:ro
+      - tempo_data:/var/tempo
+    expose:
+      - "3200"
+      - "4317"
+    networks:
+      - app
+
+  grafana:
+    image: ${GRAFANA_IMAGE:?GRAFANA_IMAGE is required}
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:?GRAFANA_ADMIN_USER is required}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?GRAFANA_ADMIN_PASSWORD is required}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      prometheus:
+        condition: service_started
+      tempo:
+        condition: service_started
+    networks:
+      - app
+
+  alertmanager:
+    image: prom/alertmanager:v0.27.0@sha256:e13b6ed5cb929eeaee733479dce55e10eb3bc2e9c4586c705a4e8da41e5eacf5
+    entrypoint:
+      - /bin/sh
+      - -lc
+    command:
+      - >-
+        sed
+        -e "s|\$${ALERTMANAGER_SLACK_WEBHOOK_URL}|$${ALERTMANAGER_SLACK_WEBHOOK_URL}|g"
+        -e "s|\$${ALERTMANAGER_SLACK_CHANNEL}|$${ALERTMANAGER_SLACK_CHANNEL}|g"
+        -e "s|\$${ALERTMANAGER_RUNBOOK_URL}|$${ALERTMANAGER_RUNBOOK_URL}|g"
+        /etc/alertmanager/alertmanager.yml > /tmp/alertmanager.yml &&
+        exec alertmanager --config.file=/tmp/alertmanager.yml
+    environment:
+      ALERTMANAGER_SLACK_WEBHOOK_URL: ${ALERTMANAGER_SLACK_WEBHOOK_URL:?ALERTMANAGER_SLACK_WEBHOOK_URL is required}
+      ALERTMANAGER_SLACK_CHANNEL: ${ALERTMANAGER_SLACK_CHANNEL:?ALERTMANAGER_SLACK_CHANNEL is required}
+      ALERTMANAGER_RUNBOOK_URL: ${ALERTMANAGER_RUNBOOK_URL:?ALERTMANAGER_RUNBOOK_URL is required}
+    volumes:
+      - ./alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    ports:
+      - "9093:9093"
+    expose:
+      - "9093"
+    networks:
+      - app
+
+  node_exporter:
+    image: prom/node-exporter:v1.8.1@sha256:fa7fa12a57eff607176d5c363d8bb08dfbf636b36ac3cb5613a202f3c61a6631
+    command:
+      - --collector.textfile.directory=/var/lib/node_exporter/textfile_collector
+    volumes:
+      - node_exporter_textfile:/var/lib/node_exporter/textfile_collector
+    depends_on:
+      node_exporter_textfile_init:
+        condition: service_completed_successfully
+    expose:
+      - "9100"
+    networks:
+      - app
+
+  postgres_exporter:
+    image: quay.io/prometheuscommunity/postgres-exporter:v0.15.0@sha256:386b12d19eab2a37d7cd8ca8b4c7491cc7a830d9581f49af6c98a393da9605e6
+    environment:
+      DATA_SOURCE_NAME: postgresql://${POSTGRES_USER:?POSTGRES_USER is required}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@db:5432/${POSTGRES_DB:?POSTGRES_DB is required}?sslmode=disable
+    depends_on:
+      db:
+        condition: service_healthy
+    expose:
+      - "9187"
+    networks:
+      - app
+
+  redis_exporter:
+    image: oliver006/redis_exporter:v1.61.0@sha256:4d0bf00eeb6b22d60acc65db79a8c324e3c18c959518c67fc65694770d5c8d72
+    environment:
+      REDIS_ADDR: redis://redis:6379
+    depends_on:
+      redis:
+        condition: service_started
+    expose:
+      - "9121"
+    networks:
+      - app
+
+  statsd:
+    image: statsd/statsd:v0.10.2@sha256:d8c65ebadf4ec6857314a17673da1d0ab2027865d620512ee17d0910e0d53d50
+    expose:
+      - "8125/udp"
+    networks:
+      - app
+
+networks:
+  app:
+    driver: bridge
+
+volumes:
+  postgresql_data:
+    driver: local
+  node_exporter_textfile:
+    driver: local
+  tempo_data:
+    driver: local

@@ -1,0 +1,245 @@
+name: Nightly ELT
+
+on:
+  schedule:
+    - cron: "0 2 * * *" # dynamic smoke for date-progression coverage
+    - cron: "0 3 * * 1" # fixed smoke for reproducibility checks
+  workflow_dispatch:
+    inputs:
+      run_date_mode:
+        description: "Run date mode: fixed or dynamic"
+        required: false
+        default: "fixed"
+      run_date_fixed:
+        description: "Fixed run date override (YYYY-MM-DD, used when mode=fixed)"
+        required: false
+        default: "2024-01-15"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-elt-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  nightly-elt:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      POSTGRES_PASSWORD: postgres
+      DATABASE_URL: postgresql://postgres:postgres@localhost:55432/northwind
+      RUN_DATE_MODE: "fixed"
+      RUN_DATE_FIXED: "2024-01-15"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies (retry)
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if pip install -r requirements-dev.txt; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "Dependency installation failed after retries" >&2
+              exit 1
+            fi
+            sleep $((attempt * 10))
+          done
+
+      - name: Resolve effective run date
+        id: resolve_run_date
+        env:
+          INPUT_RUN_DATE_MODE: ${{ github.event.inputs.run_date_mode }}
+          INPUT_RUN_DATE_FIXED: ${{ github.event.inputs.run_date_fixed }}
+        run: |
+          set -euo pipefail
+
+          mode="${RUN_DATE_MODE}"
+          fixed_date="${RUN_DATE_FIXED}"
+
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            if [ -n "${INPUT_RUN_DATE_MODE:-}" ]; then
+              mode="${INPUT_RUN_DATE_MODE}"
+            fi
+            if [ -n "${INPUT_RUN_DATE_FIXED:-}" ]; then
+              fixed_date="${INPUT_RUN_DATE_FIXED}"
+            fi
+          elif [ "${GITHUB_EVENT_NAME}" = "schedule" ] && [ "${GITHUB_EVENT_SCHEDULE:-}" = "0 2 * * *" ]; then
+            mode="dynamic"
+          fi
+
+          case "${mode}" in
+            fixed|dynamic) ;;
+            *)
+              echo "Invalid RUN_DATE_MODE='${mode}'. Allowed values: fixed, dynamic." >&2
+              exit 1
+              ;;
+          esac
+
+          if [ "${mode}" = "fixed" ]; then
+            run_date="${fixed_date}"
+          else
+            run_date="$(date -u +'%Y-%m-%d')"
+          fi
+
+          if ! echo "${run_date}" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'; then
+            echo "Computed RUN_DATE '${run_date}' is not in YYYY-MM-DD format." >&2
+            exit 1
+          fi
+          if ! date -u -d "${run_date}" +'%Y-%m-%d' >/dev/null 2>&1; then
+            echo "Computed RUN_DATE '${run_date}' is not a valid UTC calendar date." >&2
+            exit 1
+          fi
+
+          echo "RUN_DATE_MODE=${mode}" >> "${GITHUB_ENV}"
+          echo "RUN_DATE_FIXED=${fixed_date}" >> "${GITHUB_ENV}"
+          echo "RUN_DATE=${run_date}" >> "${GITHUB_ENV}"
+
+          echo "run_date_mode=${mode}" >> "${GITHUB_OUTPUT}"
+          echo "run_date_fixed=${fixed_date}" >> "${GITHUB_OUTPUT}"
+          echo "run_date=${run_date}" >> "${GITHUB_OUTPUT}"
+
+      - name: Emit run metadata and summary
+        run: |
+          set -euo pipefail
+          mkdir -p nightly-artifacts
+          cat > nightly-artifacts/run-metadata.json <<EOF
+          {
+            "event_name": "${GITHUB_EVENT_NAME}",
+            "event_schedule": "${GITHUB_EVENT_SCHEDULE:-}",
+            "run_date_mode": "${RUN_DATE_MODE}",
+            "run_date_fixed": "${RUN_DATE_FIXED}",
+            "effective_run_date": "${RUN_DATE}",
+            "repository": "${GITHUB_REPOSITORY}",
+            "workflow": "${GITHUB_WORKFLOW}",
+            "run_id": "${GITHUB_RUN_ID}",
+            "run_attempt": "${GITHUB_RUN_ATTEMPT}",
+            "sha": "${GITHUB_SHA}",
+            "generated_at_utc": "$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+          }
+          EOF
+          {
+            echo "## Nightly ELT Run Context"
+            echo ""
+            echo "- Effective run date: \`${RUN_DATE}\`"
+            echo "- Run date mode: \`${RUN_DATE_MODE}\`"
+            echo "- Fixed run date baseline: \`${RUN_DATE_FIXED}\`"
+            echo "- Event: \`${GITHUB_EVENT_NAME}\`"
+            echo "- Schedule expression: \`${GITHUB_EVENT_SCHEDULE:-n/a}\`"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Run schema contract checks
+        timeout-minutes: 10
+        run: pytest schema/tests -q
+
+      - name: Prepare smoke dataset (retry)
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if make seed; then
+              python -m scripts.pipeline.simulate_app_day --dsn "$DATABASE_URL" --run-date "$RUN_DATE"
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "Smoke dataset preparation failed after retries" >&2
+              exit 1
+            fi
+            sleep $((attempt * 10))
+          done
+
+      - name: Execute nightly ELT on smoke dataset (retry)
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          mkdir -p nightly-artifacts
+          for attempt in 1 2 3; do
+            if python scripts/pipeline/run_nightly.py --dsn "$DATABASE_URL" --run-date "$RUN_DATE" --allow-rerun --summary-json nightly-artifacts/run-summary.json; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "Nightly ELT failed after retries" >&2
+              exit 1
+            fi
+            sleep $((attempt * 15))
+          done
+
+      - name: Verify nightly run quality gate
+        timeout-minutes: 10
+        run: |
+          python scripts/etl/verify_nightly_run.py \
+            --dsn "$DATABASE_URL" \
+            --run-date "$RUN_DATE" \
+            --freshness-sla-hours 30 \
+            --drift-tolerance-pct 15 \
+            --summary-json nightly-artifacts/verify-summary.json
+
+      - name: Capture verification snapshots
+        if: always()
+        run: |
+          mkdir -p nightly-artifacts
+          python - <<'PY'
+          import json
+          import os
+          import psycopg2
+
+          dsn = os.environ["DATABASE_URL"]
+          run_date = os.environ["RUN_DATE"]
+          out_path = "nightly-artifacts/row-count-snapshot.json"
+          tables = ["customers", "products", "orders", "order_items", "inventory_movements"]
+          payload = {"run_date": run_date, "row_counts": {}}
+
+          with psycopg2.connect(dsn) as conn, conn.cursor() as cur:
+            for table in tables:
+              cur.execute(f"SELECT COUNT(*) FROM raw.{table} WHERE run_date = %s", (run_date,))
+              payload["row_counts"][table] = cur.fetchone()[0]
+
+          with open(out_path, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh, indent=2, sort_keys=True)
+          PY
+
+      - name: Upload nightly artifacts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: nightly-elt-artifacts-${{ steps.resolve_run_date.outputs.run_date_mode }}-${{ steps.resolve_run_date.outputs.run_date }}
+          path: |
+            nightly-artifacts
+            dbt/logs
+            dbt/target
+
+      - name: Notify nightly failure webhook (retry)
+        if: failure()
+        timeout-minutes: 5
+        env:
+          NIGHTLY_ALERT_WEBHOOK_URL: ${{ secrets.NIGHTLY_ALERT_WEBHOOK_URL }}
+        run: |
+          if [ -z "${NIGHTLY_ALERT_WEBHOOK_URL}" ]; then
+            echo "NIGHTLY_ALERT_WEBHOOK_URL not configured; skipping notification."
+            exit 0
+          fi
+          payload=$(jq -n \
+            --arg status "failure" \
+            --arg run_url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
+            --arg commit_sha "${{ github.sha }}" \
+            --arg timestamp "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" \
+            '{status: $status, run_url: $run_url, commit_sha: $commit_sha, timestamp: $timestamp}')
+          for attempt in 1 2 3; do
+            if curl -sS -X POST -H "Content-Type: application/json" -d "${payload}" "${NIGHTLY_ALERT_WEBHOOK_URL}"; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "Webhook notification failed after retries" >&2
+              exit 1
+            fi
+            sleep $((attempt * 5))
+          done

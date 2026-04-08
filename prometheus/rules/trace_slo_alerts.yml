@@ -1,0 +1,67 @@
+groups:
+  - name: trace-slo-alerts
+    rules:
+      - alert: TraceHighErrorRatioByOperation
+        expr: |
+          (
+            sum by (service_name, span_name) (
+              rate(traces_spanmetrics_calls_total{span_kind="SPAN_KIND_SERVER",status_code="STATUS_CODE_ERROR"}[5m])
+            )
+            /
+            clamp_min(
+              sum by (service_name, span_name) (
+                rate(traces_spanmetrics_calls_total{span_kind="SPAN_KIND_SERVER"}[5m])
+              ),
+              0.001
+            )
+          ) > 0.05
+        for: 10m
+        labels:
+          severity: warning
+          team: platform-observability
+          service: backend-data-platform-api
+        annotations:
+          summary: Trace error ratio is above threshold for an operation.
+          description: >-
+            Server-span error ratio is above 5% for 10 minutes
+            (service={{ $labels.service_name }}, operation={{ $labels.span_name }}).
+
+      - alert: TraceLatencyP95HighByOperation
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (le, service_name, http_route, span_name) (
+              rate(traces_spanmetrics_duration_bucket{span_kind="SPAN_KIND_SERVER"}[10m])
+            )
+          ) > 0.75
+        for: 10m
+        labels:
+          severity: warning
+          team: platform-observability
+          service: backend-data-platform-api
+        annotations:
+          summary: Trace p95 latency exceeded threshold for an operation.
+          description: >-
+            Server-span p95 latency is above 750ms for 10 minutes
+            (service={{ $labels.service_name }}, route={{ $labels.http_route }}, operation={{ $labels.span_name }}).
+
+      - alert: TraceTrafficMissingCriticalPing
+        expr: |
+          sum(
+            rate(
+              traces_spanmetrics_calls_total{
+                span_kind="SPAN_KIND_SERVER",
+                service_name="backend-data-platform-api",
+                http_route="/api/v1/protected/ping"
+              }[10m]
+            )
+          ) == 0
+        for: 15m
+        labels:
+          severity: critical
+          team: platform-observability
+          service: backend-data-platform-api
+        annotations:
+          summary: Critical operation has no trace traffic.
+          description: >-
+            No traces were observed for /api/v1/protected/ping for 15 minutes.

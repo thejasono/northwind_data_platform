@@ -1,0 +1,42 @@
+name: dr-restore-drill
+
+on:
+  schedule:
+    - cron: '30 3 * * 1'
+  workflow_dispatch:
+
+jobs:
+  drill:
+    runs-on: ubuntu-latest
+    env:
+      DR_SOURCE_DSN: postgresql://postgres:postgres@localhost:55432/northwind
+      DR_TARGET_ADMIN_DSN: postgresql://postgres:postgres@localhost:55432/postgres
+      DR_OUTPUT_DIR: artifacts/dr
+      DR_TARGETS_DOC: docs/domains/operations/rpo-rto-and-restore.md
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: northwind
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: bash scripts/dr/run_restore_drill.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dr-restore-drill-evidence-${{ github.run_id }}
+          path: |
+            artifacts/dr/*.json
+            artifacts/dr/**/*.json

@@ -1,0 +1,16 @@
+[Unit]
+Description=Northwind host firewall apply
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+Environment=TRUSTED_CIDR=192.168.20.0/24
+Environment=PGADMIN_PORT=5443
+Environment=API_PORT=8000
+Environment=DB_PORT=55432
+ExecStart=/opt/northwind/scripts/security/apply_firewall_policy.sh apply
+
+[Install]
+WantedBy=multi-user.target

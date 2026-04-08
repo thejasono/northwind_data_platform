@@ -1,0 +1,9 @@
+{
+  "idempotency_write_exemptions": [
+    {
+      "route": "PATCH /api/v1/orders/{order_id}",
+      "reason": "optimistic locking endpoint uses If-Match as canonical retry/concurrency control",
+      "owner": "platform-api"
+    }
+  ]
+}

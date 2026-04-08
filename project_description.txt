@@ -1,0 +1,105 @@
+Backend ↔ Data Engineering Mini-Platform (Option A)
+Project Specification
+FastAPI + Postgres (OLTP) + Nightly ELT (raw → analytics) + dbt Quality Gates
+
+1. Overview
+This project implements a small commerce-like operational system (API + OLTP database) and a separate analytics layer built via a repeatable nightly ELT pipeline. The goal is to demonstrate production-relevant backend patterns (validation, migrations, transactions, pagination, auth, testing, observability) and data-engineering patterns (raw ingestion, modeling, and data quality gates).
+2. High-Level Architecture
+•	Operational layer (OLTP): FastAPI service + Postgres schema app
+•	Ingestion layer (raw): nightly job extracts changes from app → loads into schema raw
+•	Transformation layer (analytics): dbt builds schema analytics (staging → dims/facts → aggregates)
+•	Consumption layer: analytics-focused API endpoints read from analytics aggregates (not OLTP joins over large tables)
+•	Delivery: Docker Compose for local, CI pipeline running tests + dbt
+3. Dataset Strategy
+Use Northwind as the baseline dataset (customers, orders, products). To create realistic change-over-time, generate incremental daily activity (new orders, inventory movements, occasional late updates) using Faker.
+•	Bootstrap: load Northwind into schema app
+•	Daily activity generator: inserts new orders and inventory movements; updates a small subset of existing rows to simulate corrections
+•	Change capture basis: updated_at watermark per table (simple, sufficient for this project)
+4. Operational Data Model (schema: app)
+Minimum tables and core constraints:
+•	app.customers (customer_id PK, email UNIQUE, created_at, updated_at)
+•	app.products (product_id PK, sku UNIQUE, unit_price, is_active, created_at, updated_at)
+•	app.orders (order_id PK, customer_id FK → customers, status, order_ts, created_at, updated_at)
+•	app.order_items (order_item_id PK, order_id FK → orders, product_id FK → products, quantity, unit_price)
+•	Optional: app.inventory_movements (movement_id PK, product_id FK → products, movement_ts, delta_qty, reason)
+Constraints are not optional. Enforce PK/FK relationships and key uniqueness in the OLTP schema to prevent silent corruption.
+5. API Surface (FastAPI)
+Operational endpoints (schema app):
+•	POST /orders: create an order + items in a single transaction
+•	GET /orders: paginated list (limit/offset or cursor); filters by date range, customer_id, status; deterministic ordering
+•	GET /orders/{order_id}: fetch order with items
+•	POST /inventory/movements: add stock in/out events (optional but recommended)
+•	GET /inventory/levels: current levels by product (derived from movements or maintained table)
+Analytics endpoints (schema analytics):
+•	GET /api/v1/analytics/daily-revenue?from=YYYY-MM-DD&to=YYYY-MM-DD
+•	GET /api/v1/analytics/cohort-retention?cohort_month=YYYY-MM
+•	GET /api/v1/analytics/inventory-risk?as_of=YYYY-MM-DD
+Analytics endpoints must read precomputed aggregates. Avoid serving ad-hoc scans/joins over large OLTP tables.
+6. Nightly ELT Pipeline
+Nightly pipeline steps (minimum viable):
+1.	Extract: for each source table in app, select rows where updated_at > watermark
+2.	Load: append extracted rows into raw.* tables partitioned by run_date (or with run_id)
+3.	Transform: run dbt models to build analytics schema
+4.	Validate: run dbt tests; pipeline fails if any tests fail
+5.	Publish: on success, analytics aggregates are available for business analytics API endpoints
+Operational notes:
+•	Idempotency: rerunning the same pipeline run should not duplicate raw data for that run_id/run_date
+•	Watermarks: store per-table watermark in a small control table (e.g., raw.pipeline_state)
+•	Late arriving changes: simulate by updating some older orders; pipeline must still capture them (updated_at strategy handles this)
+7. Analytics Modeling (dbt)
+Recommended dbt model layers:
+•	stg_*: light cleanup and type normalization from raw tables
+•	dim_*: dimensions (customer, product, date)
+•	fact_*: facts (orders, order_items, inventory_movements)
+•	agg_*: aggregates for business analytics API endpoints
+Minimum required aggregates:
+•	analytics.agg_daily_revenue (grain: day)
+•	analytics.agg_customer_cohorts (grain: cohort_month, activity_month or cohort_month with retention rate)
+•	analytics.agg_inventory_risk (grain: product, day)
+8. Data Quality Gates (dbt tests)
+Required tests (at minimum):
+•	unique + not_null on primary keys in dim/fact tables
+•	relationships tests: facts reference valid dimension keys
+•	accepted_values: order status enumeration (e.g., PENDING, PAID, SHIPPED, CANCELLED)
+•	not_null on key business fields used in business analytics computations (e.g., order_ts, unit_price, quantity)
+Definition of done for the data layer: dbt run succeeds and dbt test passes. No silent success.
+9. Observability
+•	Structured logging (JSON) with request_id correlation across API requests and pipeline runs
+•	Operational probes: /health (liveness), /ready (readiness)
+•	Observability metrics: Prometheus scrape endpoints such as /metrics on exporters, OTLP collector URLs such as /v1/metrics, and service telemetry instruments/counters
+•	Tracing: OpenTelemetry instrumentation for FastAPI and DB client (optional but strong signal)
+•	Pipeline run metadata: store run_id, run_ts, row counts per table, dbt status in raw.pipeline_runs
+10. Testing Strategy
+Backend tests:
+•	Unit tests: validation and business rules (e.g., quantity > 0, status transitions)
+•	Integration tests: API ↔ Postgres using a test database container
+•	Contract tests: ensure pagination and filtering produce stable, deterministic results
+Data tests:
+•	dbt tests as the main quality gate
+•	Optional: smoke queries against analytics aggregates to ensure business analytics API endpoints return expected shapes
+11. Delivery and Runbook
+Local run requirements (Docker Compose):
+•	postgres service (volumes for persistence)
+•	api service (FastAPI)
+•	dbt runner (can be a one-shot container or local venv)
+•	Optional: scheduler container (cron) or a Makefile target to run the nightly pipeline
+Single-command targets (recommended):
+•	make up: start stack
+•	make seed: load Northwind into app schema + create baseline watermarks
+•	make simulate-day: generate daily activity (Faker)
+•	make nightly: extract→load→dbt run→dbt test
+•	make test: run pytest + dbt test
+12. Acceptance Criteria
+This project is considered complete when:
+•	Operational API supports create + list with pagination and filters; writes are transactional
+•	Nightly pipeline produces raw and analytics schemas and is rerunnable without duplicating results for the same run_id
+•	dbt tests cover keys and relationships and fail the pipeline on bad data
+•	Analytics endpoints serve results from precomputed aggregates
+•	Docker Compose runs the full stack; CI runs pytest and dbt test
+13. Suggested Milestones
+1) Postgres schema app + Alembic migrations + minimal CRUD endpoints
+2) Seed Northwind + daily data generator + updated_at watermarks
+3) raw load tables + nightly pipeline skeleton + pipeline_state tracking
+4) dbt models (stg/dim/fact/agg) + dbt tests
+5) analytics endpoints + integration tests + CI
+6) Optional: OpenTelemetry tracing + pipeline run metrics table

@@ -1,0 +1,252 @@
+services:
+  db:
+    container_name: db
+    image: postgres:16
+    environment:
+      POSTGRES_DB: ${PROJECT_DATABASE_NAME:-northwind}
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-dev-postgres-password}
+    volumes:
+      - postgresql_bin:/usr/lib/postgresql
+      - postgresql_data:/var/lib/postgresql/data
+      - ./files:/files
+      - ./northwind.sql:/app/northwind.sql:ro
+    ports:
+      - 55432:5432
+    networks:
+      - db
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 5432 -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-${PROJECT_DATABASE_NAME:-northwind}}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  redis:
+    container_name: redis
+    image: redis:7-alpine
+    ports:
+      - 6379:6379
+    networks:
+      - db
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  init:
+    build: .
+    container_name: init
+    command: >
+      bash -c "set -euo pipefail;
+      if [ \"$${INIT_DEBUG:-false}\" = \"true\" ]; then
+      echo \"$PATH\";
+      which alembic || true;
+      python -c \"import sys; print(sys.executable)\";
+      fi;
+      for attempt in {1..30}; do
+      if /usr/bin/pg_isready -h db -p 5432 -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-${PROJECT_DATABASE_NAME:-northwind}}; then
+      echo 'Postgres is TCP-ready on db:5432';
+      break;
+      fi;
+      if [ \"$$attempt\" -eq 30 ]; then
+      echo 'ERROR: Postgres did not become TCP-ready on db:5432 after 30 attempts' >&2;
+      exit 1;
+      fi;
+      echo \"Waiting for Postgres TCP readiness (attempt $$attempt/30)...\";
+      sleep 2;
+      done;
+      for attempt in 1 2 3; do
+      if /opt/venv/bin/alembic upgrade head; then
+      break;
+      fi;
+      if [ \"$$attempt\" -eq 3 ]; then
+      echo 'ERROR: alembic upgrade head failed after 3 attempts' >&2;
+      exit 1;
+      fi;
+      backoff=$$((attempt * 3));
+      echo \"alembic upgrade head failed (attempt $$attempt/3), retrying in $${backoff}s...\";
+      sleep \"$$backoff\";
+      done;
+      /opt/venv/bin/python -m scripts.pipeline.seed_app --dsn $$DATABASE_URL --mode $${SEED_MODE:-sample}"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-${PROJECT_DATABASE_NAME:-northwind}}
+      INIT_DEBUG: ${INIT_DEBUG:-false}
+      ENV: local
+      PROJECT_DATABASE_NAME: ${PROJECT_DATABASE_NAME:-northwind}
+      PROJECT_RAW_SCHEMA_PREFIX: ${PROJECT_RAW_SCHEMA_PREFIX:-raw}
+      PROJECT_ANALYTICS_SCHEMA_PREFIX: ${PROJECT_ANALYTICS_SCHEMA_PREFIX:-analytics}
+      PROJECT_SERVICE_NAME: ${PROJECT_SERVICE_NAME:-backend-data-platform-api}
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-local-dev-postgres-password}@db:5432/${PROJECT_DATABASE_NAME:-northwind}
+      SEED_MODE: ${SEED_MODE:-sample}
+    volumes:
+      - ./:/app
+    depends_on:
+      northwind_dataset_loader:
+        condition: service_completed_successfully
+      db:
+        condition: service_healthy
+    networks:
+      - db
+
+  northwind_dataset_loader:
+    build: .
+    container_name: northwind_dataset_loader
+    command: >
+      bash -c "set -euo pipefail;
+      if [ \"$${SEED_MODE:-sample}\" = \"sample\" ]; then
+      echo 'SEED_MODE=sample detected; northwind dataset loader is a no-op.';
+      exit 0;
+      fi;
+      if [ \"$${SEED_MODE:-sample}\" != \"northwind\" ]; then
+      echo \"Unsupported SEED_MODE='$${SEED_MODE:-sample}' for northwind_dataset_loader; expected sample or northwind.\" >&2;
+      exit 1;
+      fi;
+      psql \"$$DATABASE_URL\" -v ON_ERROR_STOP=1 -c \"
+      CREATE TABLE IF NOT EXISTS public.bootstrap_seed_state (
+      seed_name TEXT PRIMARY KEY,
+      loaded_successfully BOOLEAN NOT NULL,
+      loaded_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      );\";
+      if psql \"$$DATABASE_URL\" -tAc \"SELECT loaded_successfully FROM public.bootstrap_seed_state WHERE seed_name = '$${NORTHWIND_DATASET_NAME}'\" | grep -q \"t\"; then
+      echo \"Northwind dataset '$${NORTHWIND_DATASET_NAME}' already marked successful; skipping $${NORTHWIND_DATASET_SQL_PATH}\";
+      else
+      echo \"Loading Northwind dataset '$${NORTHWIND_DATASET_NAME}' from $${NORTHWIND_DATASET_SQL_PATH}\";
+      psql \"$$DATABASE_URL\" -v ON_ERROR_STOP=1 --single-transaction -f \"$$NORTHWIND_DATASET_SQL_PATH\";
+      psql \"$$DATABASE_URL\" -v ON_ERROR_STOP=1 -c \"
+      INSERT INTO public.bootstrap_seed_state (seed_name, loaded_successfully, loaded_at)
+      VALUES ('$${NORTHWIND_DATASET_NAME}', TRUE, now())
+      ON CONFLICT (seed_name)
+      DO UPDATE SET loaded_successfully = EXCLUDED.loaded_successfully, loaded_at = EXCLUDED.loaded_at;\";
+      fi"
+    environment:
+      SEED_MODE: ${SEED_MODE:-sample}
+      NORTHWIND_DATASET_NAME: ${NORTHWIND_DATASET_NAME:-northwind_public_dataset}
+      NORTHWIND_DATASET_SQL_PATH: ${NORTHWIND_DATASET_SQL_PATH:-/app/northwind.sql}
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-local-dev-postgres-password}@db:5432/${PROJECT_DATABASE_NAME:-northwind}
+    volumes:
+      - ./:/app
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - db
+
+  sample_dataset_loader:
+    build: .
+    container_name: sample_dataset_loader
+    profiles: ["sample-data"]
+    command: >
+      bash -c "set -euo pipefail;
+      if [ \"$${LOAD_SAMPLE_DATASET:-false}\" != \"true\" ]; then
+      echo 'LOAD_SAMPLE_DATASET is false; skipping sample dataset bootstrap.';
+      exit 0;
+      fi;
+      psql \"$$DATABASE_URL\" -v ON_ERROR_STOP=1 -c \"
+      CREATE TABLE IF NOT EXISTS public.bootstrap_seed_state (
+      seed_name TEXT PRIMARY KEY,
+      loaded_successfully BOOLEAN NOT NULL,
+      loaded_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      );\";
+      if psql \"$$DATABASE_URL\" -tAc \"SELECT loaded_successfully FROM public.bootstrap_seed_state WHERE seed_name = '$${SAMPLE_DATASET_NAME}'\" | grep -q \"t\"; then
+      echo \"Sample dataset '$${SAMPLE_DATASET_NAME}' already marked successful; skipping $${SAMPLE_DATASET_SQL_PATH}\";
+      else
+      echo \"Loading sample dataset '$${SAMPLE_DATASET_NAME}' from $${SAMPLE_DATASET_SQL_PATH}\";
+      psql \"$$DATABASE_URL\" -v ON_ERROR_STOP=1 --single-transaction -f \"$$SAMPLE_DATASET_SQL_PATH\";
+      psql \"$$DATABASE_URL\" -v ON_ERROR_STOP=1 -c \"
+      INSERT INTO public.bootstrap_seed_state (seed_name, loaded_successfully, loaded_at)
+      VALUES ('$${SAMPLE_DATASET_NAME}', TRUE, now())
+      ON CONFLICT (seed_name)
+      DO UPDATE SET loaded_successfully = EXCLUDED.loaded_successfully, loaded_at = EXCLUDED.loaded_at;\";
+      fi"
+    environment:
+      LOAD_SAMPLE_DATASET: ${LOAD_SAMPLE_DATASET:-false}
+      SAMPLE_DATASET_NAME: ${SAMPLE_DATASET_NAME:-example_dataset}
+      SAMPLE_DATASET_SQL_PATH: ${SAMPLE_DATASET_SQL_PATH:-/app/northwind.sql}
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-local-dev-postgres-password}@db:5432/${PROJECT_DATABASE_NAME:-northwind}
+    volumes:
+      - ./:/app
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      db:
+        condition: service_healthy
+    networks:
+      - db
+
+  api:
+    build: .
+    container_name: api
+    command:
+      - /bin/bash
+      - -lc
+      - >-
+        API_BIND_HOST="$${API_BIND_HOST:-0.0.0.0}";
+        if [ "$${API_BIND_HOST}" = "127.0.0.1" ] || [ "$${API_BIND_HOST}" = "localhost" ]; then
+        echo "ERROR: API_BIND_HOST must be routable (expected 0.0.0.0 for LAN exposure); got '$${API_BIND_HOST}'" >&2;
+        exit 1;
+        fi;
+        if [ "$${API_DEV_RELOAD:-false}" = "true" ]; then RELOAD_FLAG="--reload"; else RELOAD_FLAG=""; fi;
+        exec /opt/venv/bin/uvicorn app.runtime.main:app
+        --host "$${API_BIND_HOST}"
+        --port 8000
+        $${RELOAD_FLAG}
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    environment:
+      ENV: local
+      PROJECT_DATABASE_NAME: ${PROJECT_DATABASE_NAME:-northwind}
+      PROJECT_RAW_SCHEMA_PREFIX: ${PROJECT_RAW_SCHEMA_PREFIX:-raw}
+      PROJECT_ANALYTICS_SCHEMA_PREFIX: ${PROJECT_ANALYTICS_SCHEMA_PREFIX:-analytics}
+      PROJECT_SERVICE_NAME: ${PROJECT_SERVICE_NAME:-backend-data-platform-api}
+      RAW_SCHEMA: ${RAW_SCHEMA:-${PROJECT_RAW_SCHEMA_PREFIX:-raw}}
+      ANALYTICS_SCHEMA: ${ANALYTICS_SCHEMA:-${PROJECT_ANALYTICS_SCHEMA_PREFIX:-analytics}}
+      SERVICE_NAME: ${SERVICE_NAME:-${PROJECT_SERVICE_NAME:-backend-data-platform-api}}
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-local-dev-postgres-password}@db:5432/${PROJECT_DATABASE_NAME:-northwind}
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_USER: postgres
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-local-dev-postgres-password}
+      DB_NAME: ${PROJECT_DATABASE_NAME:-northwind}
+      API_ROLE_SCOPES: '{"admin":["read","write"],"read":["read"]}'
+      API_KEYS: ${API_KEYS:-local-dev-api-key}
+      RUN_MIGRATIONS_ON_STARTUP: "false"
+      API_DEV_RELOAD: ${API_DEV_RELOAD:-false}
+      API_BIND_HOST: ${API_BIND_HOST:-0.0.0.0}
+      READINESS_DOWNSTREAM_ENDPOINTS: ${READINESS_DOWNSTREAM_ENDPOINTS:-}
+      READINESS_DOWNSTREAM_TIMEOUT_SECONDS: ${READINESS_DOWNSTREAM_TIMEOUT_SECONDS:-2}
+      READINESS_CACHE_TTL_SECONDS: ${READINESS_CACHE_TTL_SECONDS:-2}
+    volumes:
+      - ./:/app
+    ports:
+      - 0.0.0.0:${API_HOST_PORT:-8000}:8000
+    healthcheck:
+      test: ["CMD", "/opt/venv/bin/python", "-c", "import urllib.request,sys; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2); sys.exit(0)"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      db:
+        condition: service_healthy
+    networks:
+      - db
+
+networks:
+  db:
+    driver: bridge
+
+volumes:
+  postgresql_data:
+    driver: local
+  postgresql_bin:
+    driver: local

@@ -1,0 +1,16 @@
+{
+  "paths": {
+    "/api/v1/orders": {"get": {}, "post": {}},
+    "/api/v1/orders/{order_id}": {"get": {}},
+    "/api/v1/inventory/movements": {"post": {}},
+    "/api/v1/inventory/levels": {"get": {}},
+    "/api/v1/protected/ping": {"get": {}},
+    "/api/v1/system/contract": {"get": {}},
+    "/api/v1/analytics/daily-revenue": {"get": {}},
+    "/api/v1/analytics/cohort-retention": {"get": {}},
+    "/api/v1/analytics/inventory-risk": {"get": {}},
+    "/api/v1/pipeline/runs": {"get": {}},
+    "/ready": {"get": {}},
+    "/health": {"get": {}}
+  }
+}

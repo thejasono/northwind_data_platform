@@ -1,0 +1,12 @@
+{
+  "metadata": {
+    "description": "Temporary Trivy image vulnerability waivers for CD blocking policy.",
+    "required_fields": [
+      "vulnerability_id",
+      "expires_on",
+      "justification"
+    ],
+    "expires_on_format": "YYYY-MM-DD"
+  },
+  "waivers": []
+}

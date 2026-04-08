@@ -1,0 +1,24 @@
+groups:
+  - name: readiness-and-dependency-alerts
+    rules:
+      - alert: ApiReadinessFailuresHigh
+        expr: increase(readiness_failures_total[10m]) > 5
+        for: 5m
+        labels:
+          severity: page
+          team: sre
+          service: api
+        annotations:
+          summary: "Readiness failures detected"
+          description: "Readiness failures exceeded threshold in the last 10m."
+
+      - alert: ApiDependencyFailuresHigh
+        expr: increase(dependency_failures_total{component="database"}[10m]) > 5
+        for: 5m
+        labels:
+          severity: page
+          team: sre
+          service: api
+        annotations:
+          summary: "Database connectivity failures detected"
+          description: "Database dependency failures exceeded threshold in startup/readiness checks."

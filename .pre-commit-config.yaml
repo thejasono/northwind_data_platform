@@ -1,0 +1,8 @@
+repos:
+  - repo: local
+    hooks:
+      - id: repository-secret-scan
+        name: repository-secret-scan
+        entry: python scripts/ci/check_repository_secrets.py
+        language: system
+        pass_filenames: false

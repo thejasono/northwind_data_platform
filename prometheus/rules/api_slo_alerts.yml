@@ -1,0 +1,63 @@
+groups:
+  - name: api-slo-alerts
+    rules:
+      - alert: ApiMetricsViaCollectorMissing
+        expr: absent_over_time(target_info{job="otel_collector",service_name="backend-data-platform-api"}[10m]) == 1
+        for: 5m
+        labels:
+          severity: page
+          team: platform-observability
+          service: backend-data-platform-api
+          slo: api-availability
+        annotations:
+          summary: "API metrics are missing from the collector export"
+          description: "Prometheus has not seen target_info for service_name=backend-data-platform-api on job=otel_collector for 10m, so the OTLP->collector->Prometheus metric path appears broken."
+
+      - alert: ApiHighErrorRate
+        expr: |
+          (
+            sum(rate(http_server_duration_milliseconds_count{job="otel_collector",service_name="backend-data-platform-api",http_status_code=~"5.."}[5m]))
+            /
+            sum(rate(http_server_duration_milliseconds_count{job="otel_collector",service_name="backend-data-platform-api"}[5m]))
+          ) > 0.01
+        for: 10m
+        labels:
+          severity: page
+          team: platform-observability
+          service: backend-data-platform-api
+          slo: api-availability
+        annotations:
+          summary: "API 5xx error rate via collector export is above SLO"
+          description: "5xx error rate for service_name=backend-data-platform-api on job=otel_collector exceeded 1% for 10m (SLO target is <=1%)."
+
+      - alert: ApiLatencyP95High
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (le) (rate(http_server_duration_milliseconds_bucket{job="otel_collector",service_name="backend-data-platform-api"}[5m]))
+          ) > 300
+        for: 15m
+        labels:
+          severity: warning
+          team: platform-observability
+          service: backend-data-platform-api
+          slo: api-latency
+        annotations:
+          summary: "API p95 latency via collector export is above 300ms SLO"
+          description: "API p95 latency for service_name=backend-data-platform-api on job=otel_collector exceeded 300ms for 15m (SLO target)."
+
+      - alert: ApiLatencyP99High
+        expr: |
+          histogram_quantile(
+            0.99,
+            sum by (le) (rate(http_server_duration_milliseconds_bucket{job="otel_collector",service_name="backend-data-platform-api"}[5m]))
+          ) > 400
+        for: 15m
+        labels:
+          severity: warning
+          team: platform-observability
+          service: backend-data-platform-api
+          slo: api-latency
+        annotations:
+          summary: "API p99 latency via collector export is above 400ms capacity budget"
+          description: "API p99 latency for service_name=backend-data-platform-api on job=otel_collector exceeded 400ms for 15m (capacity budget)."

@@ -1,0 +1,22 @@
+groups:
+  - name: rate-limit-backend-alerts
+    rules:
+      - alert: RedisRateLimitBackendErrorsHigh
+        expr: increase(rate_limit_backend_errors_total{backend="redis"}[5m]) > 5
+        for: 10m
+        labels:
+          severity: page
+          team: sre
+        annotations:
+          summary: "Redis rate-limit backend errors elevated"
+          description: "Redis rate-limit check errors exceeded threshold for 10m."
+
+      - alert: RedisRateLimitBackendFallbackDetected
+        expr: increase(rate_limit_backend_fallback_total[5m]) > 0
+        for: 5m
+        labels:
+          severity: warning
+          team: sre
+        annotations:
+          summary: "Rate-limit backend fallback detected"
+          description: "Application is using memory fallback after Redis backend issue."

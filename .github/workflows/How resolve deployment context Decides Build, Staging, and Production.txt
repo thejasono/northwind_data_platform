@@ -1,0 +1,77 @@
+1) Pass script into actions/github-script
+- The "resolve deployment context" step runs a JavaScript script inside `actions/github-script`.
+- Its job is to compute a consistent set of outputs for downstream jobs (build/deploy routing + metadata).
+
+2) Definition: sourceSha
+- `sourceSha` is the full Git commit SHA (40-character commit hash) that this CD run is anchored to.
+- It is the canonical commit identity used for traceability and policy decisions.
+  - Manual run (`workflow_dispatch`): `sourceSha = context.sha`
+  - Automatic run (`workflow_run`): `sourceSha = context.payload.workflow_run.head_sha`
+
+3) Identify trigger type
+- Determine whether this run started from:
+  - `workflow_dispatch` (manual), or
+  - `workflow_run` (automatic after CI).
+- This decides which payload fields and policy branch to use later.
+
+4) Resolve canonical source SHA (sourceSha)
+- Pick one authoritative commit SHA for this run:
+  - Manual: use `context.sha`
+  - Workflow-run: use `context.payload.workflow_run.head_sha`
+- This is the commit identity used for traceability and SHA-based image tags.
+
+5) Resolve canonical source ref (sourceRef)
+- Pick one authoritative ref string:
+  - Manual: use `context.ref` (already in `refs/...` form)
+  - Workflow-run: reconstruct from upstream branch into `refs/heads/<branch>`
+- `sourceRef` is not a commit hash; it is a Git ref string (e.g., `refs/heads/main`, `refs/tags/v1.2.3`).
+
+6) Classify ref into reusable booleans
+- Convert `sourceRef` into policy-friendly flags:
+  - `isMain` -> ref is `refs/heads/main`
+  - `isVersionTag` -> ref matches the release tag pattern
+- These booleans are reused in build/deploy routing logic.
+
+7) Fail fast if required identity is missing
+- If either `sourceSha` or `sourceRef` is missing, stop immediately (`core.setFailed(...)` + `return`).
+- Reason: downstream policy should not execute on partial context.
+
+8) Compute final routing decisions (manual vs automatic policy)
+- Initialize:
+  - `buildImage = false`
+  - `deployStaging = false`
+  - `deployProd = false`
+- Then branch by trigger type:
+
+  8A) Manual (`workflow_dispatch`)
+  - Read toggles: `promote_to_staging`, `promote_to_prod` (strings, compare to `'true'`)
+  - Policy:
+    - `buildImage = isMain || isVersionTag`
+    - `deployStaging = buildImage && promoteToStaging`
+    - `deployProd = isVersionTag && promoteToProd`
+
+  8B) Automatic (`workflow_run`)
+  - Read upstream CI state:
+    - `ciSucceeded = workflow_run.conclusion === 'success'`
+    - `isPushCiRun = workflow_run.event === 'push'`
+  - Policy:
+    - `buildImage = ciSucceeded && isPushCiRun && (isMain || isVersionTag)`
+    - `deployStaging = buildImage`
+    - `deployProd = buildImage && isVersionTag`
+
+9) Resolve image tag (imageTag)
+- Choose artifact tag format:
+  - If version tag ref: use tag text (strip `refs/tags/`, e.g. `v1.2.3`)
+  - Otherwise: use `sourceSha`
+- This keeps release tags human-readable and branch builds uniquely SHA-tagged.
+
+10) Log resolved context and decisions
+- Emit diagnostic logs for:
+  - resolved `sourceRef`
+  - resolved `sourceSha`
+  - `build_image`, `deploy_staging`, `deploy_prod`
+- Purpose: fast debugging and audit visibility in Actions logs.
+
+11) Emit outputs for downstream jobs
+- Publish outputs with `core.setOutput(...)` (e.g., `source_sha`, `image_tag`, `build_image`, `deploy_staging`, `deploy_prod`).
+- Downstream jobs consume these via `needs.resolve-trigger.outputs.*` and use them in `if:` conditions.

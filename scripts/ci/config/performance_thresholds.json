@@ -1,0 +1,200 @@
+{
+  "freshness_hours_max": 24,
+  "required_profiles": [
+    "smoke",
+    "load",
+    "stress",
+    "soak"
+  ],
+  "required_edge_scenarios": [
+    "high_offset_pagination",
+    "near_max_payload_size",
+    "idempotent_write_contention"
+  ],
+  "min_samples_per_profile": {
+    "smoke": 800,
+    "load": 4000,
+    "stress": 5000,
+    "soak": 7000
+  },
+  "min_samples_for_percentiles": {
+    "smoke": 30,
+    "load": 120,
+    "stress": 150,
+    "soak": 200
+  },
+  "aggregate": {
+    "throughput_rps_min": {
+      "smoke": 900.0,
+      "load": 1800.0,
+      "stress": 1500.0,
+      "soak": 1200.0
+    },
+    "p95_ms_max": {
+      "smoke": 180.0,
+      "load": 150.0,
+      "stress": 190.0,
+      "soak": 170.0
+    },
+    "p99_ms_max": {
+      "smoke": 300.0,
+      "load": 260.0,
+      "stress": 350.0,
+      "soak": 300.0
+    },
+    "error_rate_max": {
+      "smoke": 0.02,
+      "load": 0.015,
+      "stress": 0.025,
+      "soak": 0.02
+    },
+    "timeout_rate_max": {
+      "smoke": 0.01,
+      "load": 0.008,
+      "stress": 0.015,
+      "soak": 0.012
+    }
+  },
+  "critical_routes": {
+    "/api/v1/orders": {
+      "p95_ms_max": {
+        "smoke": 150.0,
+        "load": 120.0,
+        "stress": 180.0,
+        "soak": 150.0
+      },
+      "error_rate_max": {
+        "smoke": 0.015,
+        "load": 0.01,
+        "stress": 0.02,
+        "soak": 0.015
+      },
+      "min_samples": {
+        "smoke": 100,
+        "load": 600,
+        "stress": 700,
+        "soak": 800
+      }
+    },
+    "/api/v1/inventory/movements": {
+      "p95_ms_max": {
+        "smoke": 220.0,
+        "load": 180.0,
+        "stress": 240.0,
+        "soak": 220.0
+      },
+      "timeout_rate_max": {
+        "smoke": 0.02,
+        "load": 0.015,
+        "stress": 0.025,
+        "soak": 0.02
+      },
+      "min_samples": {
+        "smoke": 60,
+        "load": 400,
+        "stress": 500,
+        "soak": 600
+      }
+    },
+    "/api/v1/analytics/daily-revenue": {
+      "p99_ms_max": {
+        "smoke": 320.0,
+        "load": 280.0,
+        "stress": 360.0,
+        "soak": 330.0
+      },
+      "error_rate_max": {
+        "smoke": 0.02,
+        "load": 0.015,
+        "stress": 0.025,
+        "soak": 0.02
+      },
+      "min_samples": {
+        "smoke": 80,
+        "load": 450,
+        "stress": 550,
+        "soak": 700
+      }
+    },
+    "/api/v1/inventory/levels": {
+      "p95_ms_max": {
+        "smoke": 130.0,
+        "load": 110.0,
+        "stress": 170.0,
+        "soak": 150.0
+      },
+      "error_rate_max": {
+        "smoke": 0.012,
+        "load": 0.009,
+        "stress": 0.016,
+        "soak": 0.014
+      },
+      "min_samples": {
+        "smoke": 80,
+        "load": 450,
+        "stress": 500,
+        "soak": 650
+      }
+    },
+    "/api/v1/analytics/inventory-risk": {
+      "p95_ms_max": {
+        "smoke": 200.0,
+        "load": 170.0,
+        "stress": 240.0,
+        "soak": 220.0
+      },
+      "error_rate_max": {
+        "smoke": 0.02,
+        "load": 0.015,
+        "stress": 0.02,
+        "soak": 0.02
+      },
+      "min_samples": {
+        "smoke": 70,
+        "load": 300,
+        "stress": 400,
+        "soak": 500
+      }
+    },
+    "/api/v1/protected/ping": {
+      "p95_ms_max": {
+        "smoke": 60.0,
+        "load": 40.0,
+        "stress": 60.0,
+        "soak": 50.0
+      },
+      "error_rate_max": {
+        "smoke": 0.005,
+        "load": 0.003,
+        "stress": 0.005,
+        "soak": 0.004
+      },
+      "min_samples": {
+        "smoke": 30,
+        "load": 120,
+        "stress": 160,
+        "soak": 180
+      }
+    }
+  },
+  "error_rate_masking_guard_max": {
+    "smoke": 0.02,
+    "load": 0.015,
+    "stress": 0.025,
+    "soak": 0.02
+  },
+  "protected_route_exclusions": [
+    "/api/v1/system/contract",
+    "/api/v1/orders/{order_id}",
+    "/api/v1/analytics/cohort-retention",
+    "/api/v1/pipeline/runs"
+  ],
+  "required_route_coverage": [
+    "/api/v1/orders",
+    "/api/v1/inventory/movements",
+    "/api/v1/analytics/daily-revenue",
+    "/api/v1/inventory/levels",
+    "/api/v1/analytics/inventory-risk",
+    "/api/v1/protected/ping"
+  ]
+}

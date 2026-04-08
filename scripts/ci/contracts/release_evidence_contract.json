@@ -1,0 +1,7 @@
+{
+  "required_evidence": [
+    {"id": "hardening_delivery_stream", "description": "Release hardening delivery stream evidence"},
+    {"id": "hardening_semantic_enforcement", "description": "Semantic enforcement evidence for enterprise hardening"},
+    {"id": "governance_attestation", "description": "Governance controls attestation evidence"}
+  ]
+}

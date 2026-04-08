@@ -1,0 +1,199 @@
+services:
+  api:
+    environment:
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: http://otel-collector:4318/v1/metrics
+    depends_on:
+      otel-collector:
+        condition: service_started
+
+  node_exporter_textfile_init:
+    image: busybox:1.36.1
+    container_name: node_exporter_textfile_init
+    user: "0:0"
+    command:
+      - sh
+      - -c
+      - chown 10001:10001 /var/lib/node_exporter/textfile_collector && chmod 0775 /var/lib/node_exporter/textfile_collector
+    volumes:
+      - node_exporter_textfile:/var/lib/node_exporter/textfile_collector
+    restart: "no"
+    networks:
+      - db
+
+  daily_activity_generator:
+    build: .
+    container_name: daily_activity_generator
+    command:
+      - /bin/sh
+      - -lc
+      - /opt/venv/bin/python -m scripts.pipeline.simulate_app_day --dsn "$DATABASE_URL" --run-date "$${RUN_DATE:-$$(date -u +%F)}"
+    environment:
+      ENV: ${ENV:-local}
+      PROJECT_DATABASE_NAME: ${PROJECT_DATABASE_NAME:-northwind}
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-local-dev-postgres-password}@db:5432/${PROJECT_DATABASE_NAME:-northwind}
+      ACTIVITY_METRICS_PATH: /var/lib/node_exporter/textfile_collector/daily_activity.prom
+      ACTIVITY_STATSD_ADDR: statsd_exporter:9125
+    volumes:
+      - ./:/app
+      - node_exporter_textfile:/var/lib/node_exporter/textfile_collector
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      db:
+        condition: service_healthy
+      node_exporter_textfile_init:
+        condition: service_completed_successfully
+    networks:
+      - db
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.122.1
+    container_name: otel-collector
+    command:
+      - --config=/etc/otelcol-contrib/config.yaml
+    volumes:
+      - ./otel-collector-config.yaml:/etc/otelcol-contrib/config.yaml:ro
+    ports:
+      - 4318:4318
+      - 9464:9464
+    networks:
+      - db
+
+  prometheus:
+    image: prom/prometheus:v2.52.0
+    container_name: prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/rules:/etc/prometheus/rules:ro
+      - prometheus_data:/prometheus
+    ports:
+      - 9090:9090
+    networks:
+      - db
+
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    container_name: alertmanager
+    entrypoint:
+      - /bin/sh
+      - -lc
+    command:
+      - >-
+        sed
+        -e "s|\$${ALERTMANAGER_SLACK_WEBHOOK_URL}|$${ALERTMANAGER_SLACK_WEBHOOK_URL}|g"
+        -e "s|\$${ALERTMANAGER_SLACK_CHANNEL}|$${ALERTMANAGER_SLACK_CHANNEL}|g"
+        -e "s|\$${ALERTMANAGER_RUNBOOK_URL}|$${ALERTMANAGER_RUNBOOK_URL}|g"
+        /etc/alertmanager/alertmanager.yml > /tmp/alertmanager.yml &&
+        exec alertmanager --config.file=/tmp/alertmanager.yml
+    environment:
+      ALERTMANAGER_SLACK_WEBHOOK_URL: ${ALERTMANAGER_SLACK_WEBHOOK_URL:-http://127.0.0.1:9}
+      ALERTMANAGER_SLACK_CHANNEL: ${ALERTMANAGER_SLACK_CHANNEL:-#local-alerts}
+      ALERTMANAGER_RUNBOOK_URL: ${ALERTMANAGER_RUNBOOK_URL:-http://localhost:8000/docs}
+    volumes:
+      - ./alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    ports:
+      - 9093:9093
+    networks:
+      - db
+
+  tempo:
+    image: grafana/tempo:2.6.1
+    container_name: tempo
+    command:
+      - -config.file=/etc/tempo/tempo.yaml
+    volumes:
+      - ./tempo/tempo.yaml:/etc/tempo/tempo.yaml:ro
+      - tempo_data:/var/tempo
+    ports:
+      - 3200:3200
+      - 4317:4317
+    networks:
+      - db
+
+  grafana:
+    image: grafana/grafana:11.1.4
+    container_name: grafana
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - 3000:3000
+    depends_on:
+      prometheus:
+        condition: service_started
+      tempo:
+        condition: service_started
+    networks:
+      - db
+
+  node_exporter:
+    image: prom/node-exporter:v1.8.1
+    container_name: node_exporter
+    command:
+      - --collector.textfile.directory=/var/lib/node_exporter/textfile_collector
+    volumes:
+      - node_exporter_textfile:/var/lib/node_exporter/textfile_collector
+    depends_on:
+      node_exporter_textfile_init:
+        condition: service_completed_successfully
+    ports:
+      - 9100:9100
+    networks:
+      - db
+
+  statsd:
+    image: statsd/statsd:v0.10.2
+    container_name: statsd
+    ports:
+      - 8125:8125/udp
+    networks:
+      - db
+
+  statsd_exporter:
+    image: prom/statsd-exporter:v0.27.1
+    container_name: statsd_exporter
+    command:
+      - --statsd.listen-udp=:9125
+      - --web.listen-address=:9102
+    ports:
+      - 9102:9102
+      - 9125:9125/udp
+    networks:
+      - db
+
+  postgres_exporter:
+    image: prometheuscommunity/postgres-exporter:v0.15.0
+    container_name: postgres_exporter
+    environment:
+      DATA_SOURCE_NAME: postgresql://postgres:${POSTGRES_PASSWORD:-local-dev-postgres-password}@db:5432/${PROJECT_DATABASE_NAME:-northwind}?sslmode=disable
+    ports:
+      - 9187:9187
+    networks:
+      - db
+
+  redis_exporter:
+    image: oliver006/redis_exporter:v1.64.0
+    container_name: redis_exporter
+    command:
+      - --redis.addr=redis://redis:6379
+    ports:
+      - 9121:9121
+    networks:
+      - db
+
+volumes:
+  node_exporter_textfile:
+    driver: local
+  prometheus_data:
+    driver: local
+  tempo_data:
+    driver: local

@@ -1,0 +1,18 @@
+[
+  {
+    "file": "deploy/nginx/pgadmin_proxy.Dockerfile",
+    "reference": "nginx:1.27-alpine",
+    "reason": "Temporary waiver while pgAdmin edge image is migrated to digest pinning",
+    "owner": "@platform-sre",
+    "expires_on": "2026-06-30",
+    "ticket": "https://github.com/acme/northwind_data_platform/issues/412"
+  },
+  {
+    "file": "docker-compose.prod.yaml",
+    "reference": "prom/alertmanager:v0.27.0",
+    "reason": "Temporary waiver pending digest pinning in production compose",
+    "owner": "@platform-observability",
+    "expires_on": "2026-06-30",
+    "ticket": "https://github.com/acme/northwind_data_platform/issues/413"
+  }
+]

@@ -1,0 +1,13 @@
+{
+  "evidence": {
+    "hardening_delivery_stream": {
+      "path": "docs/archive/2026/release-02/review/evidence/enterprise-api-hardening-delivery-stream-2026-02-18.md"
+    },
+    "hardening_semantic_enforcement": {
+      "path": "docs/archive/2026/release-02/review/evidence/enterprise-api-hardening-semantic-enforcement-2026-02-18.md"
+    },
+    "governance_attestation": {
+      "path": "docs/archive/2026/release-02/review/evidence/governance-controls-attestation-2026-02-18.md"
+    }
+  }
+}

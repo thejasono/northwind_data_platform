@@ -1,0 +1,799 @@
+# Workflow display name shown in the GitHub Actions UI.
+# (This file defines one full deployment workflow.)
+name: CD 
+
+# Events that can start CD.
+on:
+  # Run directly on release tag pushes because workflow_run does not preserve tag ref context.
+  push:
+    tags:
+      - "v*"
+  # Auto-trigger when the CI workflow completes.
+  workflow_run:
+    workflows:
+      # Listen specifically to the workflow named "CI".
+      - CI
+    types:
+      # Fire after CI reaches a terminal state.
+      - completed
+  # Also allow manual promotions from the Actions UI.
+  # Also allow manual promotions from the Actions UI.
+  workflow_dispatch:
+    # Inputs become form fields in "Run workflow".
+    # These are custom manual-run inputs specific to workflow_dispatch.
+    # They are available throughout this workflow run and are typically used
+    # to gate deploy jobs/steps with `if:` conditions.
+    #
+    # Access patterns:
+    # - `inputs.promote_to_staging` / `inputs.promote_to_prod` (preferred)
+    # - `github.event.inputs.promote_to_staging` / `github.event.inputs.promote_to_prod`
+    #
+    # Important: with `type: choice` and options ["false", "true"], values are
+    # strings, not booleans. Conditions must compare against string literals:
+    # `if: ${{ inputs.promote_to_staging == 'true' }}`.
+    #
+    # Why two separate toggles:
+    # - staging and production are independent release controls.
+    # - this supports flows like build-only, build+staging, build+prod (if allowed
+    #   by policy), or build+staging+prod.
+    #
+    # If no job references these inputs, they only appear in the Run workflow UI
+    # and do not change behavior.
+    inputs:
+      # Manual toggle to allow staging deployment from this run.
+      promote_to_staging:
+        description: Promote the current image tag to staging.
+        required: false
+        default: "false"
+        type: choice
+        options:
+          - "false"
+          - "true"
+      # Manual toggle to allow production deployment from this run.
+      promote_to_prod:
+        description: Promote the current image tag to production.
+        required: false
+        default: "false"
+        type: choice
+        options:
+          - "false"
+          - "true"
+
+
+# Token permissions required by this workflow.
+# These scopes apply to the workflow/job GITHUB_TOKEN and should be kept minimal.
+permissions:
+  # Allows read-only access to repository contents (e.g., actions/checkout, reading metadata/files).
+  # Does NOT allow pushing commits/tags or modifying repository contents.
+  contents: read
+
+  # Allows publishing/updating packages in GitHub Packages, including GHCR container images/OCI artifacts.
+  # In this workflow, this is needed to push built images/artifacts to GHCR (github container registry)
+  # packages:read would only allow pulling packages; packages:write is required for pushing.
+  packages: write
+
+  # Allows writing security scanning results (for example SARIF) to GitHub Security/Code Scanning.
+  # In this workflow, needed to upload Trivy SARIF results so findings appear in the Security tab.
+  # security-events:read can read security data; security-events:write can upload/update results.
+  security-events: write
+
+  # Allows this workflow to request/mint an OIDC token from GitHub's identity provider.
+  # This enables keyless auth/signing flows (e.g., exchanging OIDC JWT for short-lived cloud creds or Sigstore identity).
+  # Important: this does NOT itself grant repo/package access; it only enables OIDC token issuance.
+  # For id-token, write is the meaningful mode for token minting in Actions.
+  id-token: write
+
+  # Allows creating/publishing artifact attestations (signed provenance metadata) for built artifacts/images.
+  # An attestation records supply-chain evidence such as who/what/when built an artifact and from which source/workflow.
+  # Consumers/verifiers can use attestations to validate provenance before trusting/deploying artifacts.
+  attestations: write
+
+# Prevent overlapping CD runs that target the same source commit.
+concurrency:
+  # Concurrency key namespace for this workflow run.
+  # Runs with the same computed group are considered duplicates for scheduling/cancellation.
+  #
+  # This group is:
+  # - github.workflow: workflow name (isolates from other workflows)
+  # - github.event.workflow_run.head_sha: source SHA when triggered by workflow_run
+  # - github.sha: fallback SHA for manual/other triggers
+  #
+  # Result: at most one active CD run per workflow+source-commit combination.
+  group: ${{ github.workflow }}-${{ github.event.workflow_run.head_sha || github.ref || github.sha }}
+
+  # If a new run is queued with the same group, cancel the older in-progress run
+  # and keep the newest run.
+  # This does NOT cancel runs from different groups (different commit/workflow key).
+  cancel-in-progress: true
+
+# Jobs are ordered with `needs`; each job runs on its own fresh runner VM.
+jobs:
+
+  # Policy-resolution job:
+  # - figures out what triggered CD
+  # - resolves canonical source SHA/ref
+  # - decides whether to build and/or deploy
+  # - exposes those decisions as job outputs for downstream jobs
+  resolve-trigger:
+    # Runner image for this job.
+    runs-on: ubuntu-latest
+    # Short timeout because this is metadata/policy logic only (no build/deploy work).
+    timeout-minutes: 10
+
+    outputs:
+      # Job outputs are mapped from step outputs.
+      # These become available to downstream jobs as:
+      #   needs.resolve-trigger.outputs.<name>
+      #
+      # Why `needs.` is required:
+      # - `resolve-trigger.outputs.*` is not a valid cross-job context.
+      # - each job is isolated; downstream jobs can only read outputs from jobs listed in `needs`.
+      # - this also enforces execution order.
+      image_tag: ${{ steps.resolve.outputs.image_tag }}
+      source_sha: ${{ steps.resolve.outputs.source_sha }}
+      build_image: ${{ steps.resolve.outputs.build_image }}
+      deploy_staging: ${{ steps.resolve.outputs.deploy_staging }}
+      deploy_prod: ${{ steps.resolve.outputs.deploy_prod }}
+
+    # Least-privilege token for this job.
+    # - actions:read -> can read workflow/action metadata
+    # - contents:read -> can read repo contents/metadata
+    # No write scopes are granted in this job.
+    permissions:
+      actions: read
+      contents: read
+
+    steps:
+      # This step runs inline JavaScript in actions/github-script.
+      # It resolves one deployment context for downstream jobs:
+      # - trigger path (workflow_dispatch vs workflow_run)
+      # - canonical source identity (source_sha + source_ref)
+      # - routing decisions (build_image, deploy_staging, deploy_prod)
+      # - artifact identity (image_tag)
+      #
+      # It reads GitHub Actions event metadata from `context` and emits
+      # step outputs via `core.setOutput(...)`.
+      # It does not debug CI failures; it only applies CD routing policy.
+      - name: Resolve deployment context
+      # Step ID lets later expressions read outputs as: steps.resolve.outputs.<name>
+        id: resolve
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        with:
+          script: |
+            // 1) Determine trigger type: manual workflow_dispatch, direct push, or automatic workflow_run.
+            const isWorkflowDispatch = context.eventName === 'workflow_dispatch';
+            const isPush = context.eventName === 'push';
+
+            // 2) Resolve canonical source SHA (sourceSha).
+            const sourceSha = (isWorkflowDispatch || isPush)
+              ? context.sha
+              : context.payload.workflow_run?.head_sha;
+
+            // 3) Resolve canonical source ref (sourceRef).
+            const sourceRef = (isWorkflowDispatch || isPush)
+              ? context.ref
+              : context.payload.workflow_run?.head_branch
+                ? `refs/heads/${context.payload.workflow_run.head_branch}`
+                : '';
+
+            // 4) Classify sourceRef into reusable policy booleans.
+            const isMain = sourceRef === 'refs/heads/main';
+            const isVersionTag = sourceRef.startsWith('refs/tags/v');
+
+            // 5) Fail fast if required identity is missing.
+            if (!sourceSha || !sourceRef) {
+              core.setFailed('Unable to resolve source SHA/ref for this CD trigger.');
+              return;
+            }
+
+            // 6) Initialize final routing flags.
+            let buildImage = false;
+            let deployStaging = false;
+            let deployProd = false;
+
+            // 7) Compute routing decisions by trigger type.
+            if (isWorkflowDispatch) {
+              // 7A) Manual: apply input toggles from workflow_dispatch.
+              const promoteToStaging = context.payload.inputs?.promote_to_staging === 'true';
+              const promoteToProd = context.payload.inputs?.promote_to_prod === 'true';
+
+              buildImage = isMain || isVersionTag;
+              deployStaging = buildImage && promoteToStaging;
+              deployProd = isVersionTag && promoteToProd;
+            } else if (isPush) {
+              // 7B) Direct release-tag push: preserve exact tag ref and allow normal release promotion flow.
+              buildImage = isMain || isVersionTag;
+              deployStaging = buildImage;
+              deployProd = isVersionTag;
+            } else {
+              // 7C) Automatic workflow_run: use the upstream CI result for branch-based promotions only.
+              const workflowRun = context.payload.workflow_run;
+              const ciSucceeded = workflowRun?.conclusion === 'success';
+              const isPushCiRun = workflowRun?.event === 'push';
+
+              buildImage = ciSucceeded && isPushCiRun && isMain;
+              deployStaging = buildImage;
+              deployProd = false;
+            }
+
+            // 8) Resolve imageTag: keep release tag text, otherwise use sourceSha.
+            const imageTag = isVersionTag ? sourceRef.replace('refs/tags/', '') : sourceSha;
+
+            // 9) Log resolved context and decisions for debugging/audit.
+            core.info(`Resolved source ref: ${sourceRef}`);
+            core.info(`Resolved source sha: ${sourceSha}`);
+            core.info(`build_image=${buildImage} deploy_staging=${deployStaging} deploy_prod=${deployProd}`);
+
+            // 10) Emit outputs consumed by downstream jobs via needs.resolve-trigger.outputs.*.
+            core.setOutput('source_sha', sourceSha);
+            core.setOutput('image_tag', imageTag);
+            core.setOutput('build_image', String(buildImage));
+            core.setOutput('deploy_staging', String(deployStaging));
+            core.setOutput('deploy_prod', String(deployProd));
+
+
+
+  # Build and publish the deployable image and release-time security artifacts.
+  # CI security is not enough by itself:
+  # - CI validates source/repo quality and risk (tests, SAST, dependency checks).
+  # - This job validates the *published image artifact* (scan, SBOM, signature, provenance).
+  #
+  # What this job builds exactly:
+  # - Build context: repository root (`.`)
+  # - Dockerfile: `./Dockerfile` (default selected by docker/build-push-action)
+  # - Runtime command baked into the image: `uvicorn app.runtime.main:app --host 0.0.0.0 --port 8000`
+  # - Registry target: `ghcr.io/<owner>/<repo>:<tag>` (single release tag, or <resolved-tag> + latest)
+  #
+  # Scope boundary:
+  # - This job only builds and publishes the container artifact.
+  # - External API reachability depends on downstream deployment/runtime networking
+  #   (for example Kubernetes Service/Ingress, VM/container port mapping, or load balancer setup).
+  build-and-push-image:
+    runs-on: ubuntu-latest
+
+    # Wait for routing policy and consume its outputs.
+    # resolve-trigger computes:
+    # - image_tag: tag for the image in this run
+    # - build_image: whether this run is allowed/expected to build an image
+    # - deploy_staging / deploy_prod: whether each deploy target is allowed
+    needs: resolve-trigger
+
+    timeout-minutes: 30
+
+    # Build/push only when policy explicitly enables it.
+    # If build_image != 'true', this job is skipped.
+    if: needs.resolve-trigger.outputs.build_image == 'true'
+
+    # Important pipeline behavior:
+    # deploy-staging and deploy-prod both depend on this job.
+    # Therefore, if this job is skipped, deploy jobs are skipped too,
+    # even if deploy_staging/deploy_prod flags are true.
+    # Result: deployments are limited to artifacts built in the same workflow run.
+
+    env:
+      # Container registry host.
+      # ghcr.io = GitHub Container Registry (GHCR), where images/OCI artifacts are pushed.
+      REGISTRY: ghcr.io
+      # Repository path used as image name (owner/repo).
+      # Example: octo-org/northwind_data_platform -> ghcr.io/octo-org/northwind_data_platform:<tag>
+      IMAGE_NAME: ${{ github.repository }}
+      # Computed tag: version tag (v*) or source commit SHA.
+      IMAGE_TAG: ${{ needs.resolve-trigger.outputs.image_tag }}
+      # Original commit used for traceability.
+      SOURCE_SHA: ${{ needs.resolve-trigger.outputs.source_sha }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        # Pull the repository files into the runner workspace so Docker can build from context: .
+        # This also ensures workflow-local files (Dockerfile, configs, scripts) are available.
+
+      # Compute one-or-more tags to push (SHA+latest for branch builds, version tag for releases).
+      - name: Set image tags
+        # This step prepares environment variables used by later Docker build/push steps.
+        # It decides whether this run is a "release" build (tag like v1.2.3) or a "branch/commit" build.
+        #
+        # Inputs:
+        # - needs.resolve-trigger.outputs.image_tag
+        #   Expected to be set by an earlier job. Common values:
+        #   - release: v1.2.3
+        #   - branch build: a commit SHA or short SHA (e.g., a1b2c3d)
+        #
+        # Outputs written to $GITHUB_ENV:
+        # - IMAGE_TAG  -> single tag value (no registry/name), mostly convenience
+        # - IMAGE_TAGS -> full image refs used for pushing (can be single-line or multiline)
+        #
+        # Why this split exists:
+        # - Release tags (v*) are immutable version labels, so only that version is pushed.
+        # - Non-release builds usually push:
+        #   1) a commit-specific tag (traceable to source)
+        #   2) "latest" (moving pointer to newest non-release build)
+        run: |
+          # Check whether image_tag starts with "v" (shell glob match: v*)
+          # Example matches: v1.0.0, v2025.09.01
+          if [[ "${{ needs.resolve-trigger.outputs.image_tag }}" == v* ]]; then
+            # RELEASE PATH:
+            # Keep IMAGE_TAG as the resolved release tag (e.g., v1.2.3)
+            echo "IMAGE_TAG=${{ needs.resolve-trigger.outputs.image_tag }}" >> "$GITHUB_ENV"
+
+            # IMAGE_TAGS is a single full image reference for release pushes.
+            # Example:
+            #   ghcr.io/acme/api:v1.2.3
+            echo "IMAGE_TAGS=${REGISTRY}/${IMAGE_NAME}:${{ needs.resolve-trigger.outputs.image_tag }}" >> "$GITHUB_ENV"
+          else
+            # NON-RELEASE PATH (typically branch/commit builds):
+            # Keep IMAGE_TAG as resolved tag (often SHA/short SHA).
+            echo "IMAGE_TAG=${{ needs.resolve-trigger.outputs.image_tag }}" >> "$GITHUB_ENV"
+
+            # Write IMAGE_TAGS as a MULTILINE env var using GitHub Actions heredoc syntax.
+            # This is required because we want two tags:
+            #   - immutable-ish build tag (e.g., commit SHA)
+            #   - mutable convenience tag "latest"
+            #
+            # Resulting IMAGE_TAGS content becomes:
+            #   <registry>/<image>:<resolved-tag>
+            #   <registry>/<image>:latest
+            #
+            # Many Docker actions accept newline-separated tags from one variable.
+            {
+              echo "IMAGE_TAGS<<EOF"
+              echo "${REGISTRY}/${IMAGE_NAME}:${{ needs.resolve-trigger.outputs.image_tag }}"
+              echo "${REGISTRY}/${IMAGE_NAME}:latest"
+              echo "EOF"
+            } >> "$GITHUB_ENV"
+          fi
+
+      # End result summary:
+      # - If image_tag starts with "v": push exactly one tag -> <registry>/<image>:vX.Y.Z
+      # - Otherwise: push two tags -> <registry>/<image>:<sha-or-branch-tag> and :latest
+
+      
+      # Enable advanced docker build features and consistent multi-platform builder behavior.
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+        # Buildx provides BuildKit-backed builds, cache controls, and reproducible builder behavior.
+        # Even for single-platform builds, using Buildx keeps build semantics consistent across runners.
+
+      # Authenticate docker client to GHCR using workflow token.
+      - name: Log in to registry
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+        # Auth is required before `docker/build-push-action` can push tags and related OCI artifacts.
+        # The token scope is controlled by workflow permissions (`packages: write`).
+
+      # Build application image and push to GHCR.
+      - name: Build and push image
+        id: build-image
+        uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5
+        with:
+          context: .
+          push: true
+          tags: ${{ env.IMAGE_TAGS }}
+        # `id: build-image` exposes outputs like `steps.build-image.outputs.digest`.
+        # Downstream security steps reference that digest to bind scan/SBOM/signature/provenance to the exact artifact.
+
+      # Vulnerability scan of the exact pushed digest (OS + library packages).
+      - name: Scan pushed image with Trivy
+        id: trivy-scan
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@6e7b7d1fd3e4fef0c5fa8cce1229c54b2c9bd0d8 # v0.24.0
+        with:
+          image-ref: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.build-image.outputs.digest }}
+          format: sarif
+          output: trivy-image.sarif
+          vuln-type: os,library
+          severity: CRITICAL,HIGH
+          exit-code: 1
+        # Scanning by digest (not tag) avoids ambiguity from mutable tags like `latest`.
+        # SARIF output is machine-readable and can be ingested by GitHub code scanning.
+
+      # Publish SARIF so findings appear in GitHub Security tab.
+      - name: Upload Trivy SARIF to code scanning
+        if: always()
+        uses: github/codeql-action/upload-sarif@b5ebac6f4c00c8ccddb7cdcd45fdb248329f808a # v3
+        with:
+          sarif_file: trivy-image.sarif
+        # `if: always()` attempts upload even if an earlier step fails, preserving diagnostics.
+        # Results appear under the repository Security tab for triage/history.
+
+      # Generate software bill of materials for the pushed image digest.
+      - name: Generate SBOM (CycloneDX JSON)
+        uses: anchore/sbom-action@28d71544de8eaf1b958d335707167c5f783590ad # v0
+        with:
+          image: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.build-image.outputs.digest }}
+          format: cyclonedx-json
+          output-file: sbom.cyclonedx.json
+        # SBOM enumerates packages/components present in the built container artifact.
+        # CycloneDX JSON format is commonly consumed by compliance and vuln-management tooling.
+
+      # Preserve scan + SBOM files as downloadable workflow artifacts.
+      - name: Upload image security artifacts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: image-security-artifacts-${{ github.run_id }}
+          path: |
+            trivy-image.sarif
+            sbom.cyclonedx.json
+          if-no-files-found: warn
+        # Stores files as immutable run artifacts so teams can download/review without registry access.
+        # The run_id in the artifact name makes each workflow execution's evidence easy to correlate.
+
+      # Block promotion if HIGH/CRITICAL findings exist and are not covered by active waivers.
+      - name: Enforce Trivy blocking policy with waivers
+        if: always()
+        run: |
+          python scripts/ci/gates.py gate_security_baseline \
+            --sarif trivy-image.sarif \
+            --waivers scripts/ci/config/trivy_image_waivers.json
+
+      # Attach signed SBOM attestation to the same image digest in registry.
+      - name: Attest SBOM against pushed image digest
+        uses: actions/attest-sbom@5026d3663739160db546203eeaffa6aa1c51a4d6 # v1
+        with:
+          subject-name: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          subject-digest: ${{ steps.build-image.outputs.digest }}
+          sbom-path: sbom.cyclonedx.json
+          push-to-registry: true
+        # Produces a signed in-toto attestation tying this SBOM to this specific digest.
+        # Verifiers can later check the attestation from the registry before deployment/admission.
+
+      # Install Cosign for keyless signing via GitHub OIDC identity.
+      - name: Sign container image with OIDC (keyless)
+        uses: sigstore/cosign-installer@4959ce089c160fddf62f7b42464195ba1a56d382 # v3.6.0
+        # Installs the `cosign` binary only; signing occurs in the next step.
+        # Keyless mode uses GitHub OIDC identity instead of managing long-lived signing keys.
+
+      # Produce a cryptographic signature bound to the immutable image digest.
+      - name: Cosign sign image digest
+        env:
+          COSIGN_EXPERIMENTAL: "true"
+        run: |
+          cosign sign --yes "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.build-image.outputs.digest }}"
+        # Signs the immutable digest reference; tag moves do not affect signature validity.
+        # `--yes` is required for non-interactive CI execution.
+
+      # Generate and publish build provenance attestation for supply-chain traceability.
+      - name: Generate provenance attestation
+        uses: actions/attest-build-provenance@ef244123eb79f2f7a7e75d99086184180e6d0018 # v1
+        with:
+          subject-name: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          subject-digest: ${{ steps.build-image.outputs.digest }}
+          push-to-registry: true
+        # Publishes build provenance metadata (builder/workflow/source linkage) for supply-chain verification.
+        # This enables policy checks such as "only deploy images built by this trusted workflow".
+
+      # Human-readable recap in the run summary.
+      - name: Write image security summary
+        if: always()
+        run: |
+          {
+            echo "### Image security outputs"
+            echo "- Image: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.build-image.outputs.digest }}"
+            echo "- Vulnerability scan: Trivy HIGH/CRITICAL image scan is blocking in CD (unless an active scoped waiver exists); SARIF is uploaded to code scanning and workflow artifacts."
+            echo "- SBOM: CycloneDX JSON uploaded as artifact and attested to the image digest."
+            echo "- Signing: Cosign keyless signature published to GHCR for the image digest."
+            echo "- Provenance: SLSA-style build provenance attestation pushed to registry."
+          } >> "$GITHUB_STEP_SUMMARY"
+        # Summary is operator-facing documentation in the run UI; it does not alter artifact state.
+        # Keeping this in one place reduces triage time when validating a release candidate.
+
+
+  release-governance-gates:
+    runs-on: ubuntu-latest
+    needs:
+      - resolve-trigger
+      - build-and-push-image
+    if: needs.resolve-trigger.outputs.deploy_staging == 'true' || needs.resolve-trigger.outputs.deploy_prod == 'true'
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Generate release performance artifact
+        run: python scripts/load/run_api_load_tests.py --output load-artifacts/api-load-baseline-release.json --commit-sha "${{ needs.resolve-trigger.outputs.source_sha }}" --environment "release"
+
+      - name: Validate DR and performance release evidence
+        run: |
+          python scripts/ci/gates.py gate_docs_evidence
+          python scripts/ci/gates.py gate_operations_performance
+
+      - name: Upload release governance artifacts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-governance-evidence
+          path: |
+            load-artifacts/api-load-baseline-release.json
+            docs/archive/2026/release-02/review/evidence/drills/*.json
+
+  # Deploy selected image tag to the staging Kubernetes environment.
+  #
+  # What this job deploys exactly:
+  # - Source artifact: image produced earlier in this workflow (`build-and-push-image`)
+  # - Image reference used for rollout: `ghcr.io/<owner>/<repo>:<image_tag>`
+  # - Target platform: Kubernetes Deployment (container image update via `kubectl set image`)
+  # - Environment scope: GitHub `staging` environment secrets/protections
+  #
+  # Scope boundary:
+  # - This job does not build/push container images; it only rolls out an already-published tag.
+  # - Runtime exposure depends on cluster/service/ingress networking configured in staging.
+  # - Health validation here is endpoint-based (`HEALTHCHECK_URL`) and does not replace deeper synthetic checks.
+  deploy-staging:
+    # Runner used for kubectl-based deployment actions.
+    runs-on: ubuntu-latest
+    # Ensure deployment waits for routing and image availability.
+    needs:
+      - resolve-trigger
+      - build-and-push-image
+      - release-governance-gates
+    # Deployment timeout budget for rollout + health checks.
+    timeout-minutes: 20
+    # Gate staging deployment using trigger policy/manual input.
+    if: needs.resolve-trigger.outputs.deploy_staging == 'true'
+    # Uses GitHub "staging" environment-scoped secrets/protections.
+    environment: staging
+    env:
+      REGISTRY: ghcr.io
+      IMAGE_NAME: ${{ github.repository }}
+      IMAGE_TAG: ${{ needs.resolve-trigger.outputs.image_tag }}
+      K8S_NAMESPACE: ${{ secrets.K8S_NAMESPACE }}
+      K8S_DEPLOYMENT: ${{ secrets.K8S_DEPLOYMENT }}
+      K8S_CONTAINER: ${{ secrets.K8S_CONTAINER }}
+      HEALTHCHECK_URL: ${{ secrets.HEALTHCHECK_URL }}
+      ALERTMANAGER_URL: ${{ secrets.ALERTMANAGER_URL }}
+      ALERTMANAGER_EXPECTED_RECEIVERS: ${{ secrets.ALERTMANAGER_EXPECTED_RECEIVERS }}
+    steps:
+      # Emit selected promotion toggles and tag for debugging/auditability.
+      - name: Show promotion inputs
+        run: |
+          echo "promote_to_staging=${{ inputs.promote_to_staging }}"
+          echo "promote_to_prod=${{ inputs.promote_to_prod }}"
+          echo "image_tag=${{ env.IMAGE_TAG }}"
+
+      # Install kubectl CLI on the runner.
+      - name: Set up kubectl
+        uses: azure/setup-kubectl@776406bce94f63e41d621b960d78ee25c8b76ede # v4
+
+      # Materialize kubeconfig from encrypted environment secret.
+      - name: Configure Kubernetes credentials
+        env:
+          KUBECONFIG_DATA: ${{ secrets.KUBECONFIG }}
+        run: |
+          if [[ -z "$KUBECONFIG_DATA" ]]; then
+            echo "KUBECONFIG secret is required in the staging environment" >&2
+            exit 1
+          fi
+          # Decode the base64-encoded kubeconfig secret into kubectl's default config path.
+          mkdir -p "$HOME/.kube"
+          echo "$KUBECONFIG_DATA" | base64 -d > "$HOME/.kube/config"
+          chmod 600 "$HOME/.kube/config"
+      # What this step does:
+      # - Reads the base64 KUBECONFIG secret injected into KUBECONFIG_DATA.
+      # - Decodes it into $HOME/.kube/config so kubectl can authenticate to the cluster.
+      # - Restricts file permissions to owner-only to avoid kubeconfig credential exposure.
+
+      # Fail fast if any required deployment secret is missing.
+      - name: Validate deployment configuration
+        run: |
+          for required_var in K8S_NAMESPACE K8S_DEPLOYMENT K8S_CONTAINER HEALTHCHECK_URL; do
+            if [[ -z "${!required_var}" ]]; then
+              echo "Missing required staging secret mapped to $required_var" >&2
+              exit 1
+            fi
+          done
+      # What this step does:
+      # - Iterates through required secret-backed env var names.
+      # - Uses bash indirect expansion (${!required_var}) to read each variable by name.
+      # - Exits immediately if any value is empty, preventing a partial/misconfigured deploy.
+
+      # Update deployment container image to new tag.
+      - name: Deploy to staging (Kubernetes)
+        run: |
+          kubectl -n "$K8S_NAMESPACE" set image deployment/"$K8S_DEPLOYMENT" \
+            "$K8S_CONTAINER"="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.IMAGE_TAG }}"
+      # What this step does:
+      # - Targets the deployment named in K8S_DEPLOYMENT inside K8S_NAMESPACE.
+      # - Updates only the container named in K8S_CONTAINER to the new registry/image:tag.
+      # - Triggers a Kubernetes rolling update; it does not wait for readiness by itself.
+
+
+      # Wait until Kubernetes rollout reaches a ready state.
+      - name: Verify staging rollout
+        run: kubectl -n "$K8S_NAMESPACE" rollout status deployment/"$K8S_DEPLOYMENT" --timeout=180s
+      # What this step does:
+      # - Polls rollout progress for the updated deployment until Kubernetes reports success.
+      # - Fails if progress exceeds 180s, surfacing rollout issues (crash loops, pull errors, unavailable pods).
+      # - Confirms controller-level readiness before running the HTTP healthcheck step.
+
+
+      # Confirm application-level health endpoint returns success.
+      - name: Verify staging health endpoint
+        run: |
+          curl --fail --silent --show-error --max-time 30 "$HEALTHCHECK_URL"
+
+      - name: Verify staging alert delivery pipeline
+        run: |
+          for required_var in ALERTMANAGER_URL ALERTMANAGER_EXPECTED_RECEIVERS; do
+            if [[ -z "${!required_var}" ]]; then
+              echo "Missing required staging secret mapped to $required_var" >&2
+              exit 1
+            fi
+          done
+          scripts/ops/verify_alert_pipeline.sh \
+            --alertmanager-url "$ALERTMANAGER_URL" \
+            --expected-receivers "$ALERTMANAGER_EXPECTED_RECEIVERS" \
+            --artifact-dir "alert-smoke-artifacts/staging"
+
+      - name: Upload staging alert smoke artifacts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: staging-alert-smoke-${{ github.run_id }}
+          path: |
+            alert-smoke-artifacts/staging/verify_alert_pipeline.log
+            alert-smoke-artifacts/staging/verify_alert_pipeline_report.json
+          if-no-files-found: warn
+
+      # Always capture deployment context in the run summary.
+      - name: Write staging deploy summary
+        if: always()
+        run: |
+          {
+            echo "### Deploy (staging) summary"
+            echo "- Image: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.IMAGE_TAG }}"
+            echo "- Platform: Kubernetes"
+            echo "- Namespace: ${K8S_NAMESPACE:-not-set}"
+            echo "- Deployment: ${K8S_DEPLOYMENT:-not-set}"
+            echo "- Healthcheck: ${HEALTHCHECK_URL:-not-set}"
+            echo "- Alert smoke artifact: staging-alert-smoke-${{ github.run_id }}"
+            echo "- Required staging environment secrets: KUBECONFIG (base64 kubeconfig), K8S_NAMESPACE, K8S_DEPLOYMENT, K8S_CONTAINER, HEALTHCHECK_URL, ALERTMANAGER_URL, ALERTMANAGER_EXPECTED_RECEIVERS"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # Deploy selected image tag to production Kubernetes environment.
+  #
+  # What this job deploys exactly:
+  # - Source artifact: image produced earlier in this workflow (`build-and-push-image`)
+  # - Image reference used for rollout: `ghcr.io/<owner>/<repo>:<image_tag>`
+  # - Target platform: Kubernetes Deployment (container image update via `kubectl set image`)
+  # - Environment scope: GitHub `production` environment with approval/secrets policy
+  #
+  # Scope boundary:
+  # - This job does not build/push container images; it only rolls out an already-published tag.
+  # - Runtime exposure depends on cluster/service/ingress networking configured in production.
+  # - Health validation here is endpoint-based (`HEALTHCHECK_URL`) and does not replace deeper synthetic checks.
+  deploy-prod:
+    # Runner used for production deployment actions.
+    runs-on: ubuntu-latest
+    needs:
+      - resolve-trigger
+      - build-and-push-image
+      - release-governance-gates
+    timeout-minutes: 20
+    # Gate production deployment using trigger policy/manual input.
+    if: needs.resolve-trigger.outputs.deploy_prod == 'true'
+    # Configure the "production" environment in GitHub with required reviewers
+    # to enforce a manual approval gate for this job.
+    # Uses GitHub "production" environment (typically with required reviewers).
+    environment: production
+    env:
+      REGISTRY: ghcr.io
+      IMAGE_NAME: ${{ github.repository }}
+      IMAGE_TAG: ${{ needs.resolve-trigger.outputs.image_tag }}
+      K8S_NAMESPACE: ${{ secrets.K8S_NAMESPACE }}
+      K8S_DEPLOYMENT: ${{ secrets.K8S_DEPLOYMENT }}
+      K8S_CONTAINER: ${{ secrets.K8S_CONTAINER }}
+      HEALTHCHECK_URL: ${{ secrets.HEALTHCHECK_URL }}
+      ALERTMANAGER_URL: ${{ secrets.ALERTMANAGER_URL }}
+      ALERTMANAGER_EXPECTED_RECEIVERS: ${{ secrets.ALERTMANAGER_EXPECTED_RECEIVERS }}
+    steps:
+      - name: Show promotion inputs
+        run: |
+          echo "promote_to_staging=${{ inputs.promote_to_staging }}"
+          echo "promote_to_prod=${{ inputs.promote_to_prod }}"
+          echo "image_tag=${{ env.IMAGE_TAG }}"
+        # Logs workflow-dispatch flags and the image tag selected by resolve-trigger.
+        # Makes production promotion decisions visible in job logs for auditing/debugging.
+
+      - name: Set up kubectl
+        uses: azure/setup-kubectl@776406bce94f63e41d621b960d78ee25c8b76ede # v4
+        # Installs kubectl in the runner so later steps can talk to the Kubernetes API.
+        # Pins to a commit SHA for deterministic behavior and supply-chain safety.
+
+      - name: Configure Kubernetes credentials
+        env:
+          KUBECONFIG_DATA: ${{ secrets.KUBECONFIG }}
+        run: |
+          if [[ -z "$KUBECONFIG_DATA" ]]; then
+            echo "KUBECONFIG secret is required in the production environment" >&2
+            exit 1
+          fi
+          mkdir -p "$HOME/.kube"
+          echo "$KUBECONFIG_DATA" | base64 -d > "$HOME/.kube/config"
+          chmod 600 "$HOME/.kube/config"
+        # Fails fast if the production kubeconfig secret is missing.
+        # Decodes the base64 kubeconfig to ~/.kube/config with restricted permissions.
+
+      - name: Validate deployment configuration
+        run: |
+          for required_var in K8S_NAMESPACE K8S_DEPLOYMENT K8S_CONTAINER HEALTHCHECK_URL; do
+            if [[ -z "${!required_var}" ]]; then
+              echo "Missing required production secret mapped to $required_var" >&2
+              exit 1
+            fi
+          done
+        # Verifies all runtime inputs needed for deploy and health-check are present.
+        # Prevents partial deploy attempts caused by unset production environment secrets.
+
+      # Update production deployment container image to new tag.
+      - name: Deploy to production (Kubernetes)
+        run: |
+          kubectl -n "$K8S_NAMESPACE" set image deployment/"$K8S_DEPLOYMENT" \
+            "$K8S_CONTAINER"="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.IMAGE_TAG }}"
+        # Updates only the target container image on the existing Deployment resource.
+        # Triggers Kubernetes rolling update to the newly built/pushed image tag.
+
+
+      # Wait for production rollout to complete or timeout.
+      - name: Verify production rollout
+        run: kubectl -n "$K8S_NAMESPACE" rollout status deployment/"$K8S_DEPLOYMENT" --timeout=300s
+        # Waits until the Deployment reports a successful rollout in the cluster.
+        # Exits non-zero on rollout failure or timeout so the job is marked failed.
+
+
+      # Final runtime check against production health endpoint.
+      - name: Verify production health endpoint
+        run: |
+          curl --fail --silent --show-error --max-time 30 "$HEALTHCHECK_URL"
+        # Performs an application-level health check after Kubernetes reports rollout success.
+        # Ensures the service is actually serving traffic, not just that pods are running.
+
+      - name: Verify production alert delivery pipeline
+        run: |
+          for required_var in ALERTMANAGER_URL ALERTMANAGER_EXPECTED_RECEIVERS; do
+            if [[ -z "${!required_var}" ]]; then
+              echo "Missing required production secret mapped to $required_var" >&2
+              exit 1
+            fi
+          done
+          scripts/ops/verify_alert_pipeline.sh \
+            --alertmanager-url "$ALERTMANAGER_URL" \
+            --expected-receivers "$ALERTMANAGER_EXPECTED_RECEIVERS" \
+            --artifact-dir "alert-smoke-artifacts/production"
+
+      - name: Upload production alert smoke artifacts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: production-alert-smoke-${{ github.run_id }}
+          path: |
+            alert-smoke-artifacts/production/verify_alert_pipeline.log
+            alert-smoke-artifacts/production/verify_alert_pipeline_report.json
+          if-no-files-found: warn
+
+      # Always record production deployment details in summary.
+      - name: Write production deploy summary
+        if: always()
+        run: |
+          {
+            echo "### Deploy (production) summary"
+            echo "- Image: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.IMAGE_TAG }}"
+            echo "- Platform: Kubernetes"
+            echo "- Namespace: ${K8S_NAMESPACE:-not-set}"
+            echo "- Deployment: ${K8S_DEPLOYMENT:-not-set}"
+            echo "- Healthcheck: ${HEALTHCHECK_URL:-not-set}"
+            echo "- Alert smoke artifact: production-alert-smoke-${{ github.run_id }}"
+            echo "- Required production environment secrets: KUBECONFIG (base64 kubeconfig), K8S_NAMESPACE, K8S_DEPLOYMENT, K8S_CONTAINER, HEALTHCHECK_URL, ALERTMANAGER_URL, ALERTMANAGER_EXPECTED_RECEIVERS"
+          } >> "$GITHUB_STEP_SUMMARY"
+        # Publishes key deployment metadata to the Actions run summary on success or failure.
+        # Leaves an operator-friendly record of image, target objects, and required secrets.

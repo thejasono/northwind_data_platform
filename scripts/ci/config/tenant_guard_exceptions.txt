@@ -1,0 +1,4 @@
+# route or repository symbols intentionally exempt from tenant guard checks.
+# format: <file>::<function>|<reason>|<owner>
+app/api/routes/ops.py::health|non-tenant health endpoint|platform-ops
+app/api/routes/ops.py::readiness|non-tenant readiness endpoint|platform-ops

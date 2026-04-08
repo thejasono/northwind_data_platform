@@ -1,0 +1,19 @@
+version: 2
+
+sources:
+  - name: raw
+    schema: "{{ var('raw_schema', 'raw') }}"
+    description: "Raw ingestion schema populated by the nightly pipeline."
+    tables:
+      - name: customers
+        description: "Raw customer payloads keyed by pipeline run."
+      - name: products
+        description: "Raw product payloads keyed by pipeline run."
+      - name: orders
+        description: "Raw order header payloads keyed by pipeline run."
+      - name: order_items
+        description: "Raw order item payloads keyed by pipeline run."
+      - name: inventory_movements
+        description: "Raw inventory movement payloads keyed by pipeline run."
+      - name: pipeline_runs
+        description: "Pipeline run metadata for snapshot selection."

@@ -1,0 +1,1191 @@
+# Workflow display name shown in the GitHub Actions UI.
+# (Each YAML file under .github/workflows represents one workflow definition.)
+name: CI
+
+# Events that can start this workflow.
+on:
+  # Trigger on git push events (direct pushes), not "push requests".
+  push:
+    branches:
+      # Match every branch name, so any branch push triggers this workflow.
+      - "**"
+    tags:
+      # Release tags must trigger CI so downstream CD can evaluate version-tag promotions.
+      - "v*"
+  # Also trigger for pull request events (open, update/synchronize, reopen, etc.).
+
+  pull_request:
+    # Trigger CI automatically for PR activity (opened, synchronized/new commits, reopened, etc.).
+    # This is your normal code-review validation path.
+
+  # Allow manual runs from the Actions tab ("Run workflow" button).
+  # Why useful:
+  # - re-run CI without pushing a new commit
+  # - run checks after environment/secret/config changes
+  # - force a full validation before release/merge when you want extra confidence
+  workflow_dispatch:
+    # Inputs are UI form fields shown when someone manually runs the workflow.
+    inputs:
+      # Manual override switch for heavy data checks.
+      # This does NOT run anything by itself; it only provides a true/false value
+      # that other job logic reads later.
+      run_full_data_validation:
+        description: "Run integration and dbt validation regardless of changed paths"
+        # Optional field in UI.
+        required: false
+        # Default behavior: keep heavy checks OFF unless user explicitly enables.
+        default: false
+        # Boolean renders as a checkbox/toggle in GitHub UI.
+        type: boolean
+
+  # Time-based trigger using GitHub cron syntax.
+  schedule:
+    # Runs daily at 03:00 UTC (nightly scheduled CI).
+    - cron: "0 3 * * *"
+
+# Token permissions available to all jobs in this workflow.
+# "Least privilege" means we grant only what this workflow actually needs.
+env:
+  ENV: local
+
+permissions:
+  # The GITHUB_TOKEN can read repository contents (clone/checkout/read files),
+  # but cannot write code, push commits, create releases, etc.
+  contents: read
+  # Yes: for repo contents, this workflow is effectively read-only.
+
+# Prevent duplicate runs on the same branch/PR ref from wasting runner time.
+concurrency:
+  # Concurrency group = lock key.
+  # Runs with the SAME key are treated as the same "lane" and should not run in parallel.
+  # Key here is: "<workflow-name>-<git-ref>" (for example: "CI-refs/heads/feature-x").
+  # So this ensures only one active run per workflow+ref combination.
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+
+  # If a newer run starts with the same group key, cancel the older in-progress one.
+  # So yes, your understanding is right with one nuance:
+  # cancellation happens only for runs in the SAME concurrency group,
+  # not every workflow run globally.
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}
+
+# `jobs` is the top-level map of executable units in this workflow.
+# Think of a workflow as the full pipeline, and each job as one major phase in that pipeline.
+# By default, jobs are independent and can run in parallel on separate GitHub-hosted runners
+# unless you explicitly connect them with `needs`.
+jobs:
+  pr_review_metadata:
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Validate PR review fields
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          printf '%s\n' "$PR_BODY" > pr_body.md
+          ./scripts/ci/bin/validate_pr_review_fields.sh pr_body.md
+
+  # This job's identifier is `changes` (used by other jobs as `needs.changes`).
+  # Purpose: compute routing decisions early (for example, should we run expensive checks?).
+  changes:
+    # `runs-on` selects the runner environment GitHub will provision for THIS job.
+    # "Provision" means GitHub creates a fresh temporary VM for this job execution.
+    # `ubuntu-latest` = a GitHub-managed Linux VM image (Ubuntu).
+    runs-on: ubuntu-latest
+
+    # Hard upper bound for this job runtime.
+    # Important correction: if the job exceeds 10 minutes, GitHub marks it as failed/stopped.
+    # It does NOT auto-restart by default.
+    timeout-minutes: 10
+
+    # Job outputs = values exposed to downstream jobs.
+    # These are how one job passes small pieces of data (flags/strings) to another.
+    # Downstream usage pattern: `needs.changes.outputs.<output_name>`
+    outputs:
+      # `heavy_required` becomes a job-level output by mapping from a step output:
+      # `steps.decide.outputs.heavy_required`.
+      # Meaning: a string flag (typically "true"/"false") indicating whether heavy validation
+      # (integration/dbt) should run.
+      #
+      # How it is exported:
+      # 1) A prior step with `id: decide` writes `heavy_required=<value>` to `$GITHUB_OUTPUT`.
+      # 2) That creates `steps.decide.outputs.heavy_required`.
+      # 3) This line maps it to job output `heavy_required`.
+      # 4) Other jobs read it via `needs.changes.outputs.heavy_required`.
+      heavy_required: ${{ steps.decide.outputs.heavy_required }}
+
+      # Companion output with human-readable context, such as why heavy checks are required/skipped.
+      # Same export mechanism as above (step output -> job output -> downstream `needs` access).
+      # Useful for summaries, logs, and debugging routing behavior.
+      heavy_reason: ${{ steps.decide.outputs.heavy_reason }}
+
+    # Steps are the ordered commands/actions run INSIDE this single runner VM.
+    # You define the job, choose the runner image (`runs-on`), then define steps.
+    steps:
+      # Checks out your repository into the runner workspace so later steps can read files.
+      # Without checkout, most workflows would have no project files available locally.
+      - name: Checkout
+        # `uses` runs a reusable GitHub Action (prebuilt workflow step logic).
+        # `actions/checkout` is the official action that fetches THIS repository into the runner.
+
+        # IMPORTANT: the long SHA below pins the VERSION OF THE ACTION CODE (`actions/checkout`),
+        # not the commit of your repository being checked out.
+
+        # Repo commit selection is controlled separately by workflow context
+        # (for example the triggering `github.sha`, PR head, or an explicit `with: ref:` override).
+        
+        # Why pin the action by SHA?
+        # - Security: avoids silently consuming a changed upstream action version
+        # - Reproducibility: same action implementation every run
+        
+        # If you want auto-updates of the action itself, use `@v4` instead of a SHA
+        # (tradeoff: less deterministic behavior over time).
+        
+        # `# v4` is a human-readable note for the action's major release family.
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Guard PR template filename collisions
+        run: ./scripts/ci/bin/check_pr_template_duplicates.sh
+
+      - name: Fail on CRLF shell scripts
+        run: |
+          if rg -nU --glob '*.sh' '\r$' .; then
+            echo 'CRLF line endings detected in shell scripts. Convert to LF.' >&2
+            exit 1
+          fi
+
+      - name: Detect files that should trigger heavy CI
+        # `name` vs `id` (step identity)
+        # - `name`: human-readable label shown in the Actions UI/logs.
+        # - `id`: machine-readable identifier used by later steps in expressions.
+        #
+        # Typical reference patterns (when `id: paths`):
+        # - Step outputs:            `steps.paths.outputs.some_output`
+        # - Step outcome/conclusion: `steps.paths.outcome` / `steps.paths.conclusion`
+        #
+        # So `paths` is not a “handler”; it’s the key used to reference this step’s data later.
+        #
+        # Important constraints / edge cases:
+        # - `id` must be unique within that job.
+        # - You only need `id` if you plan to reference the step later.
+        # - `name` can be duplicated (not recommended), but `id` cannot.
+        # - If there’s no `id`, you cannot use `steps.<id>...` for that step.
+        id: paths
+
+        # This step runs `dorny/paths-filter` with a filter named `heavy`.
+        #
+        # A wildcard rule means a path rule with special symbols, so you can match many
+        # files/folders without listing each one manually.
+        # A glob pattern is that wildcard path rule.
+        #
+        # Examples:
+        # - `dbt/**`     = any file inside `dbt/` at any depth
+        # - `schema/**`  = any file inside `schema/` at any depth
+        # - `Dockerfile` = exactly that file path/name
+        #
+        # What is being matched:
+        # 1) The action gets the list of changed file paths in the PR/push
+        #    (e.g., `dbt/models/orders.sql`, `README.md`).
+        # 2) It checks whether any changed path matches any glob pattern in the `heavy` filter.
+        # 3) If at least one match exists, it sets `steps.paths.outputs.heavy = 'true'`.
+        # 4) The workflow uses that output to run heavy CI.
+        #
+        # Precision:
+        # - This is path matching, not comparing file contents to a “previous copy”.
+        # - Glob patterns are only filename/path rules.
+        # - Any change that puts a file in the changed-files list (edit/add/rename, depending on
+        #   event/diff behavior) can trigger a match.
+        #
+        # Simple example:
+        # - You change one line in `dbt/models/orders.sql` in a PR.
+        # - That file path appears in the changed-files list.
+        # - `heavy` includes `dbt/**`.
+        # - `dbt/models/orders.sql` matches `dbt/**`.
+        # - Result: `heavy` becomes `'true'`, so heavy CI runs.
+        #
+        # `list-files: shell` means matched filenames are also exposed in a shell-safe format,
+        # so later shell steps can log or process them safely.
+        uses: dorny/paths-filter@de90cc6fb38fc0963ad72b210f1f284cd68cea36 # v3
+        with:
+          # (Your filter configuration goes here in the real file)
+          list-files: shell 
+          filters: |
+            # Any match in this bucket toggles `steps.paths.outputs.heavy=true`.
+            heavy:
+              - 'dbt/**'
+              - 'dbt_project.yml'
+              - 'packages.yml'
+              - 'profiles.yml'
+              - 'schema/**'
+              - 'scripts/**'
+              - 'docker-compose.yml'
+              - 'Dockerfile'
+              - 'tests/api/test_orders_api_integration.py'
+              - 'tests/api/test_analytics_warehouse_integration.py'
+              - 'tests/api/test_analytics_pagination.py'
+              - 'tests/runtime/test_nightly_pipeline_runtime_integration.py'
+              - 'tests/runtime/test_run_nightly_watermarks.py'
+              - 'tests/security/test_idempotency_write_families.py'
+              - 'tests/runtime/test_pipeline_api_exposure.py'
+              - 'tests/db/test_orders_repository_integration.py'
+              - 'tests/db/test_database_facade_compatibility.py'
+              - 'tests/ops/test_observability_integration.py'
+              - 'tests/network/test_rate_limit_backend.py'
+
+      # Consolidate event + path + label signals into one boolean routing decision.
+      - name: Decide whether heavy checks should run # Step that computes whether to run heavy CI.
+        id: decide # Step ID used later as `steps.decide.outputs.<name>`.
+
+        # Pass selected GitHub context values into shell-friendly env vars.
+        # `github` context = metadata about the current workflow run (event, branch, PR labels, etc.).
+        env:
+          EVENT_NAME: ${{ github.event_name }} # e.g., push, pull_request, schedule
+          REF_NAME: ${{ github.ref_name }} # branch/tag name, e.g., main
+          HEAVY_PATHS: ${{ steps.paths.outputs.heavy }} # result from dorny/paths-filter step
+          HAS_FULL_CI_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'ci:full') }} # true if PR has ci:full label
+
+        # Decision logic:
+        # Start with quick checks only, then switch to heavy CI if any triggering condition is met.
+        run: |
+          heavy_required=false
+          heavy_reason="quick checks only"
+
+          if [ "$EVENT_NAME" = "schedule" ]; then
+            heavy_required=true
+            heavy_reason="nightly schedule"
+          elif [ "$EVENT_NAME" = "push" ] && [ "$REF_NAME" = "main" ]; then
+            heavy_required=true
+            heavy_reason="required on main"
+          elif [ "$EVENT_NAME" = "pull_request" ] && [ "$HAS_FULL_CI_LABEL" = "true" ]; then
+            heavy_required=true
+            heavy_reason="ci:full label"
+          elif [ "$HEAVY_PATHS" = "true" ]; then
+            heavy_required=true
+            heavy_reason="heavy path changes"
+          fi
+
+          # Publish outputs for downstream steps/jobs.
+          echo "heavy_required=$heavy_required" >> "$GITHUB_OUTPUT"
+          echo "heavy_reason=$heavy_reason" >> "$GITHUB_OUTPUT"
+
+        # Decision policy:
+        # Default to quick checks, then escalate to heavy CI when risk/context requires it.
+        # Evaluation is top-to-bottom; first matching condition sets heavy_reason.
+        #
+        # 1) Scheduled run:
+        #    if [ "$EVENT_NAME" = "schedule" ]
+        #    Nightly/cron runs always execute heavy CI for periodic full validation.
+        #
+        # 2) Push to main:
+        #    elif [ "$EVENT_NAME" = "push" ] && [ "$REF_NAME" = "main" ]
+        #    Protect the main integration branch by always running heavy CI on direct updates.
+        #
+        # 3) PR with ci:full label:
+        #    elif [ "$EVENT_NAME" = "pull_request" ] && [ "$HAS_FULL_CI_LABEL" = "true" ]
+        #    Manual override to force heavy CI on PRs when maintainers/reviewers want deeper coverage.
+        #    Typical use: risky refactors, infra/dependency changes, or when quick checks are insufficient.
+        #
+        # 4) Heavy-impact paths changed:
+        #    elif [ "$HEAVY_PATHS" = "true" ]
+        #    Path/glob filters detected files that require deeper validation, so run heavy CI.
+
+        # Output both:
+        # - heavy_required: boolean gate for downstream jobs
+        # - heavy_reason: single explanatory reason (first match)
+
+# How ci:full works:
+# ci:full is a manual override label for higher-risk PRs.
+# When a PR has this label, the workflow’s decision step sets heavy_required=true, so downstream logic runs the heavy CI path.
+# Two important clarifications:
+# 1. It does not always mean the entire workflow reruns.
+# - Usually the workflow starts, the decision job runs, and then heavy jobs are enabled by conditions (if: ...heavy_required...).
+# - So it affects the heavy-gated jobs, not necessarily every job.
+# 2. It only triggers immediately on label add if your workflow listens to PR label events (pull_request.types includes labeled).
+# - If not, the label is still honored, but on the next PR-triggering event (e.g., new commit).
+# How to apply the label:
+# - GitHub UI: PR page → Labels → add ci:full
+# - CLI: gh pr edit <PR_NUMBER> --add-label ci:full
+# So your core understanding is correct: it’s a manual high-risk switch to force heavy CI, implemented via PR label + workflow conditions.
+
+
+
+      # Write a human-readable routing summary directly into the GitHub Actions run summary tab.
+      #
+      # Why this exists:
+      # - The routing decision is computed in earlier steps and can be hard to reconstruct from raw logs.
+      # - This step gives maintainers/reviewers an immediate explanation of whether heavy CI was selected.
+      # - It also shows whether heavy path filters were matched, which is often the most common source
+      #   of confusion when people expect heavy CI to run (or not run).
+      #
+      # Implementation notes:
+      # - $GITHUB_STEP_SUMMARY is a special file path provided by Actions.
+      # - Appending markdown to this file renders content in the job's Summary UI.
+      # - We use a grouped block (`{ ... } >> "$GITHUB_STEP_SUMMARY"`) so every echo in the block
+      #   lands in the summary output consistently.
+      # - Values are read from step outputs produced earlier in this same job:
+      #     * steps.decide.outputs.heavy_required
+      #     * steps.decide.outputs.heavy_reason
+      #     * steps.paths.outputs.heavy
+      #     * steps.paths.outputs.heavy_files
+      # - The conditional around heavy_files avoids noisy/empty output when no heavy paths were matched.
+      # Write a compact CI-routing summary into the GitHub Actions Summary tab for quick review.
+      - name: Write CI routing summary
+        run: |
+          { # Start a grouped command block so one redirection can capture every summary line.
+            echo "### CI routing" # Add a markdown heading to separate this section in the summary UI.
+            echo "- heavy_required: ${{ steps.decide.outputs.heavy_required }}" # Show whether heavy CI was enabled by routing logic.
+            echo "- reason: ${{ steps.decide.outputs.heavy_reason }}" # Show the first matching reason returned by the decision step.
+            echo "- heavy paths changed: ${{ steps.paths.outputs.heavy }}" # Show whether path filters detected heavy-impact file changes.
+            if [ "${{ steps.paths.outputs.heavy }}" = "true" ]; then # Emit matched files only when heavy-path detection is true.
+              echo "- heavy files matched: ${{ steps.paths.outputs.heavy_files }}" # List files/globs that triggered the heavy-path flag.
+            fi # Close the conditional block for optional heavy-files output.
+          } >> "$GITHUB_STEP_SUMMARY" # Append the entire block to the job summary markdown file.
+
+
+
+        
+ # Fast static-quality checks across supported Python versions.
+  # This matrix job runs the same lint steps once per Python version below.
+  lint:
+    # Each matrix leg gets a fresh Linux VM runner.
+    runs-on: ubuntu-latest
+    # Hard timeout: if a leg exceeds 15 minutes, GitHub marks it failed/stopped.
+    timeout-minutes: 15
+    # Matrix strategy: expand one job definition into multiple job runs.
+    strategy:
+      # strategy controls how GitHub runs multiple variants of the same job (a matrix).
+      # Keep one version running even if another matrix leg fails.
+      fail-fast: false
+      # This is for  matrix behavior only. 
+      # fail-fast: true (default): if one matrix leg fails, GitHub cancels the other in-progress matrix legs.
+      # fail-fast: false: let all matrix legs continue, even if one fails.
+      # Why is it needed: It enables us to see whehter lint passes/fails on both 3.10 and 3.11 in one run.
+
+      matrix:
+        # Execute the same steps for each interpreter listed here.
+        # Run this job for each interpreter listed here (currently 3.10 and 3.11).
+        python-version: ["3.10", "3.11"]
+    steps:
+      # Check out repository files into the runner workspace.
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      # Install/select the requested Python runtime for this matrix leg.
+      # Install/select the requested Python runtime for this specific matrix leg.
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      # Cache pip's package-download store between workflow runs.
+      # Path cached here is ~/.cache/pip (downloaded wheels/sdists + metadata), NOT installed site-packages.
+      # Important: this cache speeds up `pip install`, but does not replace it.
+      # Each GitHub Actions job starts on a fresh ephemeral VM, so dependencies must still be installed every run.
+      - name: Cache pip
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        # Cache key design:
+        # - runner.os: separate caches per OS (Linux/Windows/macOS are not interchangeable)
+        # - matrix.python-version: separate caches per interpreter (e.g., 3.10 vs 3.11)
+        # - hashFiles('requirements.txt'): create a new cache when dependency definitions change
+        # Result: cache hits happen when OS + Python + requirements.txt content are the same.
+        #
+        # restore-keys behavior:
+        # - If exact `key` is missing, GitHub tries prefix matches in order.
+        # - Here it can reuse the most recent cache for the same OS + Python version,
+        #   even if requirements.txt hash changed (partial hit, still useful).
+        #
+        # Action inputs:
+        # - path: directory to save/restore
+        # - key: exact cache identifier
+        # - restore-keys: fallback prefixes for nearest available cache
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-${{ matrix.python-version }}-${{ hashFiles('requirements.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-pip-${{ matrix.python-version }}-
+
+      # Install project dependencies plus explicit lint tools.
+      - name: Install lint dependencies
+        run: |
+          pip install -r requirements.txt
+          pip install ruff black isort mypy pytest pytest-cov
+
+      - name: Validate Prometheus rules with promtool
+        if: matrix.python-version == "3.11"
+        run: |
+          docker run --rm \
+            -v "$PWD:/workspace" \
+            -w /workspace \
+            prom/prometheus:v2.52.0 \
+            promtool check rules prometheus/rules/*.yml
+
+      # Static lint checks (no file edits with this command).
+      # Fails on configured rule violations.
+      - name: Run ruff
+        run: ruff check
+
+
+      # Verify Black formatting only; --check exits non-zero if changes would be needed.
+      - name: Run black
+        run: black --check
+
+      # Verify import ordering without changing files.
+      # Verify import sorting only; --check-only exits non-zero if imports are unsorted.
+      - name: Run isort
+        run: isort --check-only
+
+      - name: Run mypy
+        run: mypy
+
+      - name: Run repository hygiene gate
+        run: python scripts/ci/gates.py gate_repo_hygiene
+
+      - name: Run docs + evidence gate
+        run: python scripts/ci/gates.py gate_docs_evidence
+
+      - name: Verify DR evidence structured artifacts
+        run: |
+          python scripts/dr/verify_restore_drill.py --artifact-dir docs/archive/2026/release-02/review/evidence/drills --targets-doc docs/domains/operations/rpo-rto-and-restore.md --output artifacts/dr_restore_verification.json
+          python scripts/ci/gates.py gate_docs_evidence
+
+      - name: Generate governance load artifact
+        run: python scripts/load/run_api_load_tests.py --output load-artifacts/api-load-baseline-ci.json --commit-sha "${GITHUB_SHA:-unknown}" --profiles smoke,load,stress,soak
+
+      - name: Run semantic governance gates
+        run: |
+          python scripts/ci/generate_runtime_openapi.py --output artifacts/openapi-current.json
+          python scripts/ci/gates.py gate_data_migrations
+          python scripts/ci/gates.py gate_security_baseline
+          python scripts/ci/gates.py gate_runtime_contracts
+          python scripts/ci/gates.py gate_operations_performance
+          python scripts/ci/gates.py gate_api_quality
+          python scripts/ci/gates.py gate_governance_release
+
+      - name: Generate rule parity diagnostics
+        run: python scripts/ci/migration/run_dual_parity.py
+
+      - name: Upload rule parity diagnostics
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ci-rule-parity-results
+          path: artifacts/ci_rule_parity_results.json
+          if-no-files-found: ignore
+
+      # Write a run summary even if earlier steps fail.
+      - name: Write lint summary
+        # always() ensures this step runs regardless of prior step success/failure.
+        if: always()
+        # Append markdown lines to the GitHub Actions Step Summary panel.
+        run: |
+          {
+            echo "### Lint summary (Python ${{ matrix.python-version }})"
+            echo "- Checks run: ruff, black, isort, mypy, raw schema contract, deprecated import check, ASGI entrypoint guard, docs link check, evidence freshness check"
+            echo "- Troubleshooting: run \`ruff check\`, \`black --check\`, \`isort --check-only\`, and \`mypy\` locally."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+
+  # Lightweight tests that do not require Docker services.
+  # Job for fast, deterministic unit tests.
+  unit-tests:
+    runs-on: ubuntu-latest # Run on a GitHub-hosted Ubuntu runner.
+    timeout-minutes: 15 # Hard runtime limit; cancel job if it exceeds 15 minutes.
+    strategy:
+      fail-fast: false # Do not cancel other matrix runs if one fails.
+      matrix:
+        python-version: ["3.10", "3.11"] # Run this job on both Python versions.
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        # Check out repository contents into the runner workspace.
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          # Install and activate the matrix-selected Python version.
+
+      - name: Cache pip
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-${{ matrix.python-version }}-${{ hashFiles('requirements.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-pip-${{ matrix.python-version }}-
+        # Restore/save pip download cache to speed dependency installs.
+
+      # Install only what is needed to run the selected pytest targets.
+      - name: Install test dependencies
+        run: pip install -r requirements.txt
+        # Install required Python dependencies with pip.
+
+      - name: Enforce no hardcoded secrets in infra manifests
+        run: python scripts/ci/gates.py gate_security_baseline
+        # Guardrail: fail early if compose/manifests contain plaintext secrets or inline DSN creds.
+
+      - name: Enforce production image digest pinning
+        run: python scripts/ci/gates.py gate_security_baseline
+        # Guardrail: fail if production Dockerfile/compose images are not digest-pinned.
+
+      # Run a focused subset intended to stay fast and deterministic.
+      - name: Run unit tests
+        run: pytest tests/api/test_auth_and_rate_limiting.py tests/api/test_api_contract_runtime.py tests/runtime/test_shutdown_and_logging.py tests/api/test_api_reference_baseline.py tests/api/test_api_load_policy.py tests/test_ci_transport_policy_checker.py tests/test_ci_security_audit_events_checker.py tests/test_ci_capacity_alert_mapping_checker.py tests/test_ci_release_governance_checker.py tests/security/test_security_audit_logging.py tests/network/test_transport_security.py tests/ci/test_ci_governance_checkers.py tests/test_ci_migration_rollback_policy_checker.py tests/security/test_enterprise_hardening.py tests/ci/test_ci_digest_pinned_images_checker.py tests/ci/test_ci_weak_password_defaults_checker.py
+        # Run auth/rate-limit and shutdown/logging unit tests.
+
+      - name: Write unit test summary
+        if: always()
+        run: |
+          {
+            echo "### Unit test summary (Python ${{ matrix.python-version }})"
+            echo "- Scope: auth and shutdown/logging tests that do not require Dockerized Postgres/dbt."
+          } >> "$GITHUB_STEP_SUMMARY"
+        # Append a per-version summary to the GitHub Actions job summary.
+
+  # Heavy validation job (integration tests + dbt). This job is intentionally gated by a
+  # job-level `if` expression so expensive checks only run when needed.
+  integration-and-dbt:
+    # Wait for routing decision and baseline quality gates to complete first.
+    needs: [changes, build, lint, unit-tests]
+    # Conditional gate to avoid running expensive checks unnecessarily.
+    if: ${{
+      github.event_name == 'pull_request' ||
+      (github.event_name == 'push' && github.ref_name == 'main') ||
+      needs.changes.outputs.heavy_required == 'true' ||
+      (github.event_name == 'workflow_dispatch' && github.event.inputs.run_full_data_validation == 'true')
+      }}
+    # Why this gate exists:
+    # - Heavy integration/dbt checks are expensive and slower than lint/unit tests.
+    # - Run them automatically for higher-risk cases:
+    #   1) Dependabot PRs (dependency updates can break integration behavior),
+    #   2) changes job flags heavy-impact paths (heavy_required == 'true').
+    # - Keep a manual override for maintainers via workflow_dispatch input.
+    # Result: faster default CI + lower cost, while preserving full validation when risk is higher
+    runs-on: ubuntu-latest
+    # Longer timeout because this job builds containers and runs dbt.
+    timeout-minutes: 45 # Hard runtime limit; cancel job if it exceeds 45 minutes.
+    env: # Job-level env variables are OS environment variables in the runner process environment for all steps in this job. So DATABASE_URL is available to shell commands, Python processes, pytest, dbt, etc., unless overridden at step level.
+      POSTGRES_PASSWORD: postgres
+      # Shared connection string used by integration test code.
+      DATABASE_URL: postgresql://postgres:postgres@localhost:55432/northwind
+      RATE_LIMIT_REDIS_DSN: redis://localhost:56379/0
+    steps:
+      - name: Checkout 
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        # copy over the repo
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        # set up python
+        with:
+          python-version: "3.11"
+          # In this workflow, heavy integration/dbt runs on one Python version to control cost/time. Multi-version coverage is already handled in lint and unit-tests matrix (3.10, 3.11), so this job is deep validation once rather than deep validation across all interpreters.
+
+      - name: Cache pip
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-3.11-${{ hashFiles('requirements.txt', 'requirements-dev.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-pip-3.11-
+        # Access the same cache pip we set up previously.
+
+      - name: Install integration/dbt dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Cache dbt packages
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: dbt/dbt_packages
+          key: ${{ runner.os }}-dbt-${{ hashFiles('dbt_project.yml') }}
+          restore-keys: |
+            ${{ runner.os }}-dbt-
+        # The cache stores the directory dbt/dbt_packages (downloaded packages). hashFiles('dbt_project.yml') is only used as a cache key component to invalidate cache when project config changes.
+
+      # Build application/service images referenced by docker-compose.yml.
+      - name: Build images
+        run: docker compose build
+
+      # Start Postgres and Redis services in detached mode.
+      - name: Start dependencies
+        run: |
+          export POSTGRES_PASSWORD="$POSTGRES_PASSWORD"
+          docker compose up -d db redis
+
+      - name: Wait for database
+        run: docker compose exec -T db bash -lc "until pg_isready -U postgres; do sleep 1; done"
+
+      - name: Wait for redis
+        run: docker compose exec -T redis sh -lc "until redis-cli ping | grep -q PONG; do sleep 1; done"
+
+      - name: DR backup+restore rehearsal (non-prod)
+        run: |
+          export PGPASSWORD="$POSTGRES_PASSWORD"
+          python scripts/dr/backup_snapshot.py --source-dsn "$DATABASE_URL" --output-dir artifacts/dr --snapshot-id "ci-${{ github.run_id }}-${{ github.run_attempt }}"
+          python scripts/dr/restore_snapshot.py --backup-report "artifacts/dr/ci-${{ github.run_id }}-${{ github.run_attempt }}.backup_report.json" --target-admin-dsn "postgresql://postgres:${POSTGRES_PASSWORD}@localhost:55432/postgres" --output-dir artifacts/dr
+          python scripts/dr/verify_restore_drill.py --artifact-dir artifacts/dr --targets-doc docs/domains/operations/rpo-rto-and-restore.md --output artifacts/dr_restore_verification.json
+
+      - name: Upload DR rehearsal artifacts
+        if: always()
+        uses: actions/upload-artifact@65462800fd760344b1a7b4382951275a0abb4808 # v4
+        with:
+          name: dr-rehearsal-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            artifacts/dr/**
+            artifacts/dr_restore_verification.json
+
+      - name: Verify Alembic upgrade/downgrade/upgrade cycle
+        run: |
+          alembic upgrade head
+          alembic downgrade -1
+          alembic upgrade head
+        # Validates one-step rollback and re-apply do not leave conflicting objects behind.
+
+      - name: Validate Alembic graph integrity (canonical)
+        run: |
+          python scripts/ci/gates.py gate_data_migrations
+          test "$(alembic heads | wc -l)" -eq 1
+          alembic history >/dev/null
+
+      # Load baseline dataset required by integration tests and dbt models.
+      - name: Seed database
+        run: make seed
+        # This calls the seed target in Makefile, which wraps the actual seed commands so CI/local use one canonical path.
+
+      # Runs the canonical targeted integration suites through Make so local and CI use the same dependency/env wiring.
+      - name: Run targeted integration suites
+        run: make test-targeted-integration
+
+      - name: Run all existing Python tests
+        run: pytest tests schema/tests
+
+
+      # Always executes (if: always()), even when earlier steps fail/cancel.
+      # Runs a shell guard: only if coverage.xml exists in the current workspace,
+      # append a markdown section to $GITHUB_STEP_SUMMARY (the run’s UI summary page):
+      #   ### Coverage
+      #   Generated `coverage.xml` (xml) and `htmlcov/` (html).
+      # coverage.xml is the Cobertura-format machine-readable test-coverage report (produced here by pytest-cov) that maps executed vs non-executed lines/files; it is used by CI tooling/quality gates and gives an auditable baseline for test effectiveness and coverage regression tracking.
+      # This step does not generate coverage files; it only reports their presence.
+      - name: Add coverage summary
+        if: always()
+        run: |
+          if [ -f coverage.xml ]; then
+            {
+              echo "### Coverage"
+              echo "Generated \`coverage.xml\` (xml) and \`htmlcov/\` (html)."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+
+      # Persist coverage outputs for download after run completion/failure.
+      - name: Upload coverage artifacts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: coverage-report
+          path: |
+            coverage.xml
+            htmlcov
+      # actions/upload-artifact bundles files from the runner (coverage.xml, htmlcov/) and attaches them to the workflow run in GitHub Actions so they are downloadable after completion
+      # (including failure) and usable for debugging/reporting.
+
+   
+      # dbt validation stage (host execution):
+      # installs dbt runtime dependencies, resolves dbt packages, builds analytics models in Postgres,
+      # runs dbt data-quality/schema tests, and uploads dbt logs/compiled artifacts for failure triage.
+      # Purpose: verify transformation logic + data assertions in CI after integration tests.
+
+      # Resolve and download dbt package dependencies.
+      - name: Run dbt deps (host)
+        env:
+          DB_HOST: localhost
+          DB_PORT: "55432"
+          DB_USER: postgres
+          DB_PASSWORD: ${{ env.POSTGRES_PASSWORD }}
+          DB_NAME: northwind
+          DBT_PROFILES_DIR: .
+        run: dbt deps --project-dir . --profiles-dir .
+        # dbt deps resolves and downloads external dbt packages (macros/models) defined for the dbt project into dbt/dbt_packages. Without it, dbt run/test can fail if referenced package macros/models are missing.
+
+      # Build/transforms dbt models against the running Postgres instance.
+      - name: Run dbt models (host)
+        env:
+          DB_HOST: localhost
+          DB_PORT: "55432"
+          DB_USER: postgres
+          DB_PASSWORD: ${{ env.POSTGRES_PASSWORD }}
+          DB_NAME: northwind
+          DBT_PROFILES_DIR: .
+        run: dbt run --project-dir . --profiles-dir .
+
+      # Execute dbt data tests (schema/quality assertions).
+      - name: Run dbt test (host)
+        env:
+          DB_HOST: localhost
+          DB_PORT: "55432"
+          DB_USER: postgres
+          DB_PASSWORD: ${{ env.POSTGRES_PASSWORD }}
+          DB_NAME: northwind
+          DBT_PROFILES_DIR: .
+        run: dbt test --project-dir . --profiles-dir .
+        # dbt run builds models; dbt test validates assertions (schema, relationships, uniqueness, not_null, and custom SQL tests). You need both build and validate.
+
+      # Persist dbt execution artifacts for debugging.
+      - name: Upload dbt logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dbt-logs
+          path: |
+            dbt/logs
+            dbt/target
+
+      # This preserves dbt/logs and dbt/target (compiled SQL, run results, manifest, logs) for CI failure triage and reproducibility.
+      # Always summarize why this heavy job ran and what it executed.
+      - name: Write integration summary
+        if: always()
+        run: |
+          {
+            echo "### Integration + dbt summary"
+            echo "- Trigger reason: ${{ needs.changes.outputs.heavy_reason }}"
+            echo "- Checks run: API integration tests, pipeline runtime tests, dbt deps/run/test"
+            echo "- dbt logs artifact: dbt-logs"
+          } >> "$GITHUB_STEP_SUMMARY"
+      # This gives a fast audit trail in the run summary: why this expensive job ran and exactly what was executed, without digging through raw logs.
+
+
+  api-load-tests:
+    runs-on: ubuntu-latest
+    needs: [changes, build, lint, unit-tests]
+    if: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && (github.ref_name == 'main' || startsWith(github.ref_name, 'release/'))) || needs.changes.outputs.heavy_required == 'true' || (github.event_name == 'workflow_dispatch' && github.event.inputs.run_full_data_validation == 'true') }}
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Generate API load baseline
+        run: python scripts/load/run_api_load_tests.py --output load-artifacts/api-load-baseline-ci.json --commit-sha "${GITHUB_SHA:-unknown}"
+
+      - name: Enforce performance thresholds
+        run: |
+          python scripts/ci/generate_runtime_openapi.py --output artifacts/openapi-current.json
+          python scripts/ci/gates.py gate_operations_performance
+
+      - name: Upload API load baseline artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: api-load-baseline
+          path: load-artifacts/api-load-baseline-ci.json
+
+  production-readiness-hard-gate:
+    runs-on: ubuntu-latest
+    needs: [lint, unit-tests, api-load-tests]
+    if: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && (github.ref_name == 'main' || startsWith(github.ref_name, 'release/'))) }}
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Download load baseline artifact
+        uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4
+        with:
+          name: api-load-baseline
+          path: load-artifacts
+
+      - name: Production readiness hard-gate checklist
+        run: |
+          set -euo pipefail
+          python scripts/dr/verify_restore_drill.py --artifact-dir docs/archive/2026/release-02/review/evidence/drills --targets-doc docs/domains/operations/rpo-rto-and-restore.md --output artifacts/dr_restore_verification.json
+          python scripts/ci/generate_runtime_openapi.py --output artifacts/openapi-current.json
+          python scripts/ci/gates.py gate_repo_hygiene
+          python scripts/ci/gates.py gate_docs_evidence
+          python scripts/ci/gates.py gate_data_migrations
+          python scripts/ci/gates.py gate_security_baseline
+          python scripts/ci/gates.py gate_runtime_contracts
+          python scripts/ci/gates.py gate_operations_performance
+          python scripts/ci/gates.py gate_api_quality
+          python scripts/ci/gates.py gate_governance_release
+          test -f load-artifacts/api-load-baseline-ci.json
+          echo "acceptance gate: lifecycle governance + DR executable verification + performance provenance/coverage passed in this run"
+          echo "production-readiness hard-gate: PASS"
+
+      - name: Upload load baseline artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: api-load-baseline
+          path: load-artifacts/api-load-baseline-ci.json
+
+
+  # Security validation job:
+  # - Runs only after baseline quality gates (`lint`, `unit-tests`) pass.
+  # - Performs two complementary checks:
+  #   1) dependency vulnerability scanning (`pip-audit`),
+  #   2) static application security linting (`bandit`).
+  # - Publishes results both inline (job summary) and as downloadable artifacts.
+  # Purpose: catch known vulnerable packages and common insecure code patterns before merge.
+  security:
+    runs-on: ubuntu-latest
+    # Keep security scanning aligned with quality baseline success.
+    needs: [lint, unit-tests] # Security job starts only if both prerequisite jobs succeeded.
+    timeout-minutes: 15 # Hard stop to prevent long-running scans from blocking the pipeline.
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        # Fetch repository contents into the runner workspace for scanners to read.
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.11"
+        # Use a pinned interpreter version for reproducible scanner/runtime behavior.
+
+      - name: Cache pip
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-3.11-${{ hashFiles('requirements.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-pip-3.11-
+        # Reuse downloaded wheels/sdists to reduce install time in repeated runs.
+
+      - name: Verify requirements lock determinism
+        run: ./scripts/ci/bin/verify_requirements_lock.sh
+
+      - name: Install dependencies and security tools
+        run: |
+          pip install --require-hashes -r requirements.lock
+          pip install pip-audit==2.7.3 bandit==1.7.9 cyclonedx-bom==4.1.0
+
+      - name: Run pip-audit (JSON)
+        run: pip-audit -r requirements.lock -f json --output pip-audit.json
+
+      - name: Run bandit (JSON)
+        run: bandit -r app -f json -o bandit.json
+
+      - name: Generate Python SBOM (CycloneDX JSON)
+        run: cyclonedx-py requirements --input-file requirements.lock --output-file sbom-python.cdx.json
+
+      - name: Run Trivy dependency scan (fail on HIGH/CRITICAL)
+        uses: aquasecurity/trivy-action@6e6d72d35f1dbd065e35eb4f46f9a1f2a2f5d0f2 # v0.28.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          format: json
+          output: trivy-fs.json
+          severity: HIGH,CRITICAL
+          scanners: vuln
+          ignore-unfixed: true
+          exit-code: 1
+
+      - name: Upload security artifacts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: security-scan-artifacts
+          path: |
+            pip-audit.json
+            bandit.json
+            trivy-fs.json
+            sbom-python.cdx.json
+
+      - name: Write security summary
+        if: always()
+        run: |
+          {
+            echo "### Security summary"
+            echo "- Checks run: lock verification, pip-audit, bandit, Trivy"
+            echo "- Gate: HIGH/CRITICAL vulnerabilities fail CI"
+            echo "- Reports: pip-audit.json, bandit.json, trivy-fs.json"
+            echo "- SBOM: sbom-python.cdx.json"
+          } >> "$GITHUB_STEP_SUMMARY"
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Verify requirements lock consistency
+        run: ./scripts/ci/bin/verify_requirements_lock.sh
+
+      - name: Validate Compose file combinations
+        run: |
+          ./scripts/ops/preflight_env.sh --mode local
+          docker compose -f docker-compose.yaml config
+          docker compose -f docker-compose.yaml -f docker-compose.observability.yaml config
+          docker compose -f docker-compose.yaml -f docker-compose.dev.yaml config
+          docker compose -f docker-compose.yaml -f docker-compose.tools.yaml config
+          ENV=production \
+          POSTGRES_DB=northwind \
+          POSTGRES_USER=postgres \
+          POSTGRES_PASSWORD=postgres \
+          PROJECT_DATABASE_NAME=northwind \
+          APP_IMAGE=ghcr.io/example/northwind-api@sha256:1111111111111111111111111111111111111111111111111111111111111111 \
+          DATABASE_URL=postgresql://postgres:postgres@db:5432/northwind \
+          API_KEYS=ci-admin-key:admin \
+          API_ROLE_SCOPES='{"admin":["read","write"]}' \
+          RATE_LIMIT_REDIS_DSN=redis://redis:6379/0 \
+          TRANSPORT_ENFORCE_HTTPS=true \
+          TRUSTED_PROXY_ENABLED=true \
+          TRUSTED_PROXY_SOURCES=10.0.0.0/8 \
+          TRANSPORT_HSTS_ENABLED=true \
+          IDEMPOTENCY_ENABLED=true \
+          IDEMPOTENCY_ENFORCE=true \
+          ALERTMANAGER_SLACK_WEBHOOK_URL=https://hooks.slack.com/services/T000/B000/placeholder \
+          ALERTMANAGER_SLACK_CHANNEL='#alerts' \
+          ALERTMANAGER_RUNBOOK_URL=https://example.com/runbooks/platform-alerts \
+          ./scripts/ops/preflight_env.sh --mode production
+          POSTGRES_DB=northwind \
+          POSTGRES_USER=postgres \
+          POSTGRES_PASSWORD=postgres \
+          PROJECT_DATABASE_NAME=northwind \
+          APP_IMAGE=ghcr.io/example/northwind-api@sha256:1111111111111111111111111111111111111111111111111111111111111111 \
+          DATABASE_URL=postgresql://postgres:postgres@db:5432/northwind \
+          API_ROLE_SCOPES='{"service-admin":["*"]}' \
+          RATE_LIMIT_REDIS_DSN=redis://redis:6379/0 \
+          TRANSPORT_ENFORCE_HTTPS=true \
+          TRUSTED_PROXY_ENABLED=true \
+          TRUSTED_PROXY_SOURCES=10.0.0.0/8 \
+          TRANSPORT_HSTS_ENABLED=true \
+          ALERTMANAGER_SLACK_WEBHOOK_URL=https://hooks.slack.com/services/T000/B000/placeholder \
+          ALERTMANAGER_SLACK_CHANNEL='#alerts' \
+          ALERTMANAGER_RUNBOOK_URL=https://example.com/runbooks/platform-alerts \
+          docker compose -f docker-compose.prod.yaml config
+
+      # Canonical retry block for image builds.
+      - name: Build images (retry)
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if docker compose build; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "Image build failed after retries" >&2
+              exit 1
+            fi
+            sleep $((attempt * 10))
+          done
+
+      - name: Verify dbt tooling image exposes dbt binary
+        run: |
+          docker compose -f docker-compose.yaml -f docker-compose.tools.yaml build dbt
+          make dbt-check-binary
+
+      - name: Write build summary
+        if: always()
+        run: |
+          {
+            echo "### Build summary"
+            echo "- requirements.lock verified against requirements.txt"
+            echo "- Docker compose images built successfully"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  python-tests-full:
+    runs-on: ubuntu-latest
+    needs: [build, lint]
+    timeout-minutes: 60
+    env:
+      POSTGRES_PASSWORD: postgres
+      DATABASE_URL: postgresql://postgres:postgres@localhost:55432/northwind
+      RATE_LIMIT_REDIS_DSN: redis://localhost:56379/0
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Start Postgres and Redis
+        run: |
+          export POSTGRES_PASSWORD="$POSTGRES_PASSWORD"
+          docker compose up -d db redis
+
+      - name: Wait for Postgres
+        run: docker compose exec -T db bash -lc "until pg_isready -U postgres; do sleep 1; done"
+
+      - name: Wait for Redis
+        run: docker compose exec -T redis sh -lc "until redis-cli ping | grep -q PONG; do sleep 1; done"
+
+      - name: Seed database
+        run: make seed
+
+      - name: Run all Python tests
+        run: pytest tests schema/tests
+
+
+  scheduled-check-simulation:
+    if: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    needs: [build, lint, unit-tests]
+    timeout-minutes: 45
+    env:
+      POSTGRES_PASSWORD: postgres
+      DATABASE_URL: postgresql://postgres:postgres@localhost:55432/northwind
+      RUN_DATE: "2024-01-15"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies (retry)
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if pip install -r requirements-dev.txt; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "Dependency installation failed after retries" >&2
+              exit 1
+            fi
+            sleep $((attempt * 10))
+          done
+
+      - name: Run schema contract checks
+        timeout-minutes: 10
+        run: pytest schema/tests -q
+
+      - name: Start Postgres and Redis
+        timeout-minutes: 10
+        run: |
+          export POSTGRES_PASSWORD="$POSTGRES_PASSWORD"
+          docker compose up -d db redis
+
+      - name: Wait for Postgres
+        timeout-minutes: 10
+        run: docker compose exec -T db bash -lc "until pg_isready -U postgres; do sleep 1; done"
+
+      - name: Wait for Redis
+        timeout-minutes: 10
+        run: docker compose exec -T redis sh -lc "until redis-cli ping | grep -q PONG; do sleep 1; done"
+
+      - name: Prepare smoke dataset
+        timeout-minutes: 10
+        run: |
+          make seed
+          python -m scripts.pipeline.simulate_app_day --dsn "$DATABASE_URL" --run-date "$RUN_DATE"
+
+      - name: Run scheduled-check simulation ETL
+        timeout-minutes: 15
+        run: |
+          mkdir -p nightly-artifacts
+          python scripts/pipeline/run_nightly.py --dsn "$DATABASE_URL" --run-date "$RUN_DATE" --allow-rerun --summary-json nightly-artifacts/premerge-run-summary.json
+
+      - name: Verify scheduled-check simulation (hard gate)
+        timeout-minutes: 10
+        run: |
+          python scripts/etl/verify_nightly_run.py \
+            --dsn "$DATABASE_URL" \
+            --run-date "$RUN_DATE" \
+            --freshness-sla-hours 30 \
+            --drift-tolerance-pct 15 \
+            --summary-json nightly-artifacts/premerge-verify-summary.json
+
+      - name: Upload scheduled-check simulation artifacts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: scheduled-check-simulation-artifacts
+          path: |
+            nightly-artifacts
+            dbt/logs
+            dbt/target
+
+  publish-readiness:
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))) }}
+    runs-on: ubuntu-latest
+    needs:
+      - build
+      - lint
+      - unit-tests
+      - integration-and-dbt
+    timeout-minutes: 120
+    env:
+      POSTGRES_PASSWORD: postgres
+      DATABASE_URL: postgresql://postgres:postgres@localhost:55432/northwind
+      RATE_LIMIT_REDIS_DSN: redis://localhost:56379/0
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Start Postgres and Redis
+        run: |
+          export POSTGRES_PASSWORD="$POSTGRES_PASSWORD"
+          docker compose up -d db redis
+
+      - name: Wait for Postgres
+        run: docker compose exec -T db bash -lc "until pg_isready -U postgres; do sleep 1; done"
+
+      - name: Wait for Redis
+        run: docker compose exec -T redis sh -lc "until redis-cli ping | grep -q PONG; do sleep 1; done"
+
+      - name: Start dbt tooling service
+        run: docker compose -f docker-compose.yaml -f docker-compose.tools.yaml -f docker-compose.tools.dev.yaml --profile dev up -d dbt
+
+      - name: Execute publish readiness command set
+        run: |
+          make lint
+          docker compose build
+          make test
+          make nightly
+          docker compose run --rm dbt dbt test --project-dir . --profiles-dir .
+
+  required-status-checks:
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    needs:
+      - build
+      - lint
+      - unit-tests
+      - security
+      - integration-and-dbt
+      - python-tests-full
+      - api-load-tests
+      - production-readiness-hard-gate
+      - scheduled-check-simulation
+    timeout-minutes: 5
+    steps:
+      - name: Enforce required status checks
+        run: |
+          echo "Required checks passed: build, lint, unit-tests, security, integration-and-dbt, python-tests-full, api-load-tests, production-readiness-hard-gate, scheduled-check-simulation"
+          echo "Optional/skippable suites are documented in docs/domains/operations/testing_matrix.md (for example OTEL integration toggled by ENABLE_OTEL_TESTS)."

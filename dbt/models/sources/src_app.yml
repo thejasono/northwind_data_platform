@@ -1,0 +1,17 @@
+version: 2
+
+sources:
+  - name: app
+    schema: app
+    description: "Operational OLTP schema for orders, products, customers, and inventory movements."
+    tables:
+      - name: customers
+        description: "Customer master data with created/updated timestamps."
+      - name: products
+        description: "Product catalog including SKU and unit_price."
+      - name: orders
+        description: "Order headers including status and order timestamp."
+      - name: order_items
+        description: "Order line items with quantities and pricing."
+      - name: inventory_movements
+        description: "Inventory movement ledger by product and timestamp."

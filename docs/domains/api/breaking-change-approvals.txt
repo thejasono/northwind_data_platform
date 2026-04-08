@@ -1,0 +1,7 @@
+# One approved breaking change marker per line.
+# format: APPROVED: <breaking-change-marker>
+# example: APPROVED: remove operation POST /api/v1/orders
+APPROVED: required parameter added GET /api/v1/analytics/daily-revenue::from
+APPROVED: required parameter added GET /api/v1/analytics/daily-revenue::to
+APPROVED: required parameter added GET /api/v1/analytics/cohort-retention::cohort_month
+APPROVED: required parameter added GET /api/v1/analytics/inventory-risk::as_of

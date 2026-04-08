@@ -1,0 +1,25 @@
+global:
+  resolve_timeout: 5m
+
+route:
+  group_by: [alertname, service, team]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 3h
+  receiver: sre-slack
+  routes:
+    - matchers:
+        - team="sre"
+      receiver: sre-slack
+
+receivers:
+  - name: sre-slack
+    slack_configs:
+      - api_url: ${ALERTMANAGER_SLACK_WEBHOOK_URL}
+        channel: '${ALERTMANAGER_SLACK_CHANNEL}'
+        title: '[{{ .Status | toUpper }}] {{ .CommonLabels.alertname }}'
+        text: |
+          Service: {{ .CommonLabels.service }}
+          Severity: {{ .CommonLabels.severity }}
+          Summary: {{ .CommonAnnotations.summary }}
+          Description: {{ .CommonAnnotations.description }}

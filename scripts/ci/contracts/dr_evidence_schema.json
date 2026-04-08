@@ -1,0 +1,34 @@
+{
+  "required_fields": [
+    "drill_date",
+    "environment",
+    "backup_snapshot_id",
+    "restore_target_id",
+    "commit_sha",
+    "operator_identity",
+    "incident_ticket_id",
+    "rpo",
+    "rto",
+    "validation_checks",
+    "validation_queries",
+    "recovery_verification",
+    "signed_timestamps",
+    "integrity",
+    "manifest",
+    "approver",
+    "release_reference"
+  ],
+  "freshness_hours_max": 2160,
+  "timeline_order": [
+    "drill_started_at",
+    "restore_completed_at",
+    "verification_completed_at",
+    "signed_at"
+  ],
+  "required_integrity_fields": [
+    "algorithm",
+    "checksum",
+    "signature"
+  ],
+  "future_skew_minutes_max": 240
+}

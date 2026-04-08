@@ -1,0 +1,105 @@
+services:
+  dbt:
+    build:
+      context: .
+      target: dbt-tools
+    container_name: dbt
+    command: ["sleep", "infinity"]
+    environment:
+      ENV: ${ENV:-local}
+      PROJECT_DATABASE_NAME: ${PROJECT_DATABASE_NAME:-northwind}
+      PROJECT_RAW_SCHEMA_PREFIX: ${PROJECT_RAW_SCHEMA_PREFIX:-raw}
+      PROJECT_ANALYTICS_SCHEMA_PREFIX: ${PROJECT_ANALYTICS_SCHEMA_PREFIX:-analytics}
+      PROJECT_SERVICE_NAME: ${PROJECT_SERVICE_NAME:-backend-data-platform-api}
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-local-dev-postgres-password}@db:5432/${PROJECT_DATABASE_NAME:-northwind}
+      DBT_PROFILES_DIR: /app
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_USER: postgres
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-local-dev-postgres-password}
+      DB_NAME: ${PROJECT_DATABASE_NAME:-northwind}
+      DBT_LOG_FORMAT: text
+      DBT_LOG_LEVEL: info
+      DBT_LOG_PATH: /tmp/app/dbt_logs
+      DBT_TARGET_PATH: /tmp/app/dbt_target
+    volumes:
+      - ./:/app
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      db:
+        condition: service_healthy
+    networks:
+      - db
+
+  scheduler:
+    build: .
+    container_name: scheduler
+    command: bash -c "while true; do /opt/venv/bin/python -m scripts.pipeline.run_nightly --dsn $$DATABASE_URL --skip-dbt; sleep $${SCHEDULER_INTERVAL:-86400}; done"
+    environment:
+      ENV: ${ENV:-local}
+      PROJECT_DATABASE_NAME: ${PROJECT_DATABASE_NAME:-northwind}
+      PROJECT_RAW_SCHEMA_PREFIX: ${PROJECT_RAW_SCHEMA_PREFIX:-raw}
+      PROJECT_ANALYTICS_SCHEMA_PREFIX: ${PROJECT_ANALYTICS_SCHEMA_PREFIX:-analytics}
+      PROJECT_SERVICE_NAME: ${PROJECT_SERVICE_NAME:-backend-data-platform-api}
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-local-dev-postgres-password}@db:5432/${PROJECT_DATABASE_NAME:-northwind}
+      SCHEDULER_INTERVAL: 86400
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_USER: postgres
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-local-dev-postgres-password}
+      DB_NAME: ${PROJECT_DATABASE_NAME:-northwind}
+    volumes:
+      - ./:/app
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      db:
+        condition: service_healthy
+    networks:
+      - db
+
+  pgadmin:
+    container_name: pgadmin
+    image: dpage/pgadmin4
+    profiles: ["dev"]
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_DEFAULT_EMAIL:-}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_DEFAULT_PASSWORD:-}
+      PGADMIN_CONFIG_SERVER_MODE: 'True'
+      PGADMIN_CONFIG_PROXY_X_FOR_COUNT: 1
+      PGADMIN_CONFIG_PROXY_X_PROTO_COUNT: 1
+      PGADMIN_CONFIG_PROXY_X_HOST_COUNT: 1
+      PGADMIN_CONFIG_PROXY_X_PORT_COUNT: 1
+      PGADMIN_CONFIG_SESSION_COOKIE_SECURE: 'True'
+      PGADMIN_CONFIG_SESSION_COOKIE_HTTPONLY: 'True'
+      PGADMIN_CONFIG_SESSION_COOKIE_SAMESITE: "'Lax'"
+      PGADMIN_CONFIG_ENHANCED_COOKIE_PROTECTION: 'True'
+      PGADMIN_SHARED_MODE: "true"
+    volumes:
+      - postgresql_bin:/usr/lib/postgresql
+      - pgadmin_root_prefs:/root/.pgadmin
+      - pgadmin_working_dir:/var/lib/pgadmin
+      - ./files:/files
+      - ./scripts/pgadmin/pgadmin_shared_guard.sh:/entrypoint.d/pgadmin_shared_guard.sh:ro
+    command: ["/bin/sh", "-c", "/entrypoint.d/pgadmin_shared_guard.sh && /entrypoint.sh"]
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "python3 -c \"import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:80/misc/ping', timeout=5).getcode() == 200 else 1)\"",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
+    expose:
+      - "80"
+    networks:
+      - db
+
+volumes:
+  pgadmin_root_prefs:
+    driver: local
+  pgadmin_working_dir:
+    driver: local

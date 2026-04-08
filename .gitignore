@@ -1,0 +1,56 @@
+__pycache__/
+*.pyc
+dbt/target/
+dbt/dbt_packages/
+.venv/
+venv/
+dbt_internal_packages/
+testing-plan-artifacts/
+testing-plan-artifacts-production/
+target/
+artifacts/
+htmlcov/
+logs/
+# Secrets and credentials
+secrets/**
+*.key
+*.crt
+*.pem
+*.p12
+*.pfx
+*.jks
+*.kubeconfig
+*credentials*.json
+*credential*.json
+*token*.json
+
+# Runtime/local artifacts
+*.log
+*.pid
+*.pid.lock
+*.sqlite3
+*.db
+*.tmp
+*.cache
+.coverage
+.coverage.*
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Keep sanitized examples/docs in git
+!secrets/
+!secrets/README.md
+!secrets/**/
+!secrets/**/*.example.json
+
+# Generated CI parity output (uploaded as workflow artifact)
+artifacts/ci_rule_parity_results.json
+
+# Runtime SQL traces
+coverage.xml
+artifacts/openapi-current.json
+artifacts/dr_restore_verification.json
+
+.env.local
+.env.prod

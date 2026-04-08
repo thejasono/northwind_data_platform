@@ -1,0 +1,22 @@
+{
+  "exit_code": 0,
+  "finished_at": "2026-01-01T00:00:01+00:00",
+  "gate": "gate_repo_hygiene",
+  "ok": true,
+  "rules": [
+    {
+      "command": [
+        "python",
+        "sample.py"
+      ],
+      "deprecated": false,
+      "duration_ms": 1,
+      "exit_code": 0,
+      "mandatory": true,
+      "message": "",
+      "rule_id": "sample",
+      "status": "pass"
+    }
+  ],
+  "started_at": "2026-01-01T00:00:00+00:00"
+}

@@ -1,0 +1,179 @@
+version: 2
+
+models:
+  - name: dim_customers
+    description: "Customer dimension with cohort attribution based on first order month."
+    columns:
+      - name: customer_id
+        description: "Surrogate key from the operational customers table."
+        data_tests:
+          - not_null:
+              config:
+                tags: [prod_smoke]
+          - unique:
+              config:
+                tags: [prod_smoke]
+      - name: cohort_month
+        description: "Month bucket of the first customer activity."
+        data_tests:
+          - not_null
+
+  - name: dim_products
+    description: "Product dimension sourced from the operational catalog."
+    columns:
+      - name: product_id
+        data_tests:
+          - not_null:
+              config:
+                tags: [prod_smoke]
+          - unique:
+              config:
+                tags: [prod_smoke]
+      - name: sku
+        data_tests:
+          - not_null
+      - name: unit_price
+        data_tests:
+          - not_null
+
+  - name: dim_dates
+    description: "Calendar dimension spanning the activity window of orders and inventory movements."
+    columns:
+      - name: date_day
+        data_tests:
+          - not_null
+          - unique
+
+  - name: fact_orders
+    description: "Order headers with monetary totals and status."
+    columns:
+      - name: order_id
+        data_tests:
+          - not_null:
+              config:
+                tags: [prod_smoke]
+          - unique:
+              config:
+                tags: [prod_smoke]
+      - name: customer_id
+        data_tests:
+          - not_null
+          - relationships:
+              to: ref('dim_customers')
+              field: customer_id
+              config:
+                tags: [prod_smoke]
+      - name: status
+        data_tests:
+          - not_null
+          - accepted_values:
+              values: ['PENDING', 'PAID', 'SHIPPED', 'CANCELLED']
+      - name: order_ts
+        data_tests:
+          - not_null
+      - name: order_amount
+        data_tests:
+          - not_null
+
+  - name: fact_order_items
+    description: "Order line items including pricing and product linkage."
+    columns:
+      - name: order_item_id
+        data_tests:
+          - not_null:
+              config:
+                tags: [prod_smoke]
+          - unique:
+              config:
+                tags: [prod_smoke]
+      - name: order_id
+        data_tests:
+          - not_null
+          - relationships:
+              to: ref('fact_orders')
+              field: order_id
+      - name: product_id
+        data_tests:
+          - not_null
+          - relationships:
+              to: ref('dim_products')
+              field: product_id
+      - name: quantity
+        data_tests:
+          - not_null
+      - name: unit_price
+        data_tests:
+          - not_null
+      - name: extended_price
+        data_tests:
+          - not_null
+
+  - name: fact_inventory_movements
+    description: "Inventory movement ledger fact."
+    columns:
+      - name: movement_id
+        data_tests:
+          - not_null
+          - unique
+      - name: product_id
+        data_tests:
+          - not_null
+          - relationships:
+              to: ref('dim_products')
+              field: product_id
+      - name: movement_ts
+        data_tests:
+          - not_null
+      - name: delta_qty
+        data_tests:
+          - not_null
+
+  - name: agg_daily_revenue
+    description: "Daily revenue aggregate supporting the metrics endpoint."
+    columns:
+      - name: revenue_date
+        data_tests:
+          - not_null:
+              config:
+                tags: [prod_smoke]
+          - unique:
+              config:
+                tags: [prod_smoke]
+      - name: gross_revenue
+        data_tests:
+          - not_null
+
+  - name: agg_customer_cohorts
+    description: "Cohort retention aggregate by cohort month and activity month."
+    columns:
+      - name: cohort_month
+        data_tests:
+          - not_null
+      - name: activity_month
+        data_tests:
+          - not_null
+      - name: retention_rate
+        data_tests:
+          - not_null
+
+  - name: agg_inventory_risk
+    description: "Per-product daily inventory balance and risk score."
+    columns:
+      - name: product_id
+        data_tests:
+          - not_null:
+              config:
+                tags: [prod_smoke]
+          - relationships:
+              to: ref('dim_products')
+              field: product_id
+              config:
+                tags: [prod_smoke]
+      - name: as_of_date
+        data_tests:
+          - not_null:
+              config:
+                tags: [prod_smoke]
+      - name: running_balance
+        data_tests:
+          - not_null

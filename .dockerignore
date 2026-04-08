@@ -1,0 +1,48 @@
+# Default-deny build context to keep images reproducible and avoid leaking local data.
+*
+
+# Build metadata
+!.dockerignore
+!Dockerfile
+
+# Dependency manifests consumed by Dockerfile stages
+!requirements.txt
+!requirements-dev.txt
+!requirements.lock
+!requirements-dev.lock
+
+# Runtime/build inputs copied in Dockerfile
+!app/
+!app/**
+!scripts/
+!scripts/**
+!schema/
+!schema/**
+!migrations/
+!migrations/**
+!alembic.ini
+!dbt/
+!dbt/**
+!dbt_project.yml
+!profiles.yml
+
+# Additional Docker build inputs for compose-managed image builds
+!deploy/nginx/pgadmin_proxy.Dockerfile
+
+# Explicit high-risk/non-runtime exclusions (kept for readability and future edits)
+.git/
+.github/
+secrets/
+.env
+.env.*
+logs/
+docs/review/evidence/
+tests/
+schema/tests/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.venv/
+venv/

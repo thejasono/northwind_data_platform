@@ -1,0 +1,22 @@
+{
+  "exit_code": 1,
+  "finished_at": "2026-01-01T00:00:01+00:00",
+  "gate": "gate_data_migrations",
+  "ok": false,
+  "rules": [
+    {
+      "command": [
+        "python",
+        "sample.py"
+      ],
+      "deprecated": false,
+      "duration_ms": 1,
+      "exit_code": 1,
+      "mandatory": true,
+      "message": "failed",
+      "rule_id": "sample",
+      "status": "fail"
+    }
+  ],
+  "started_at": "2026-01-01T00:00:00+00:00"
+}

@@ -1,0 +1,289 @@
+[
+  {
+    "rule_id": "raw_schema_contract",
+    "gate": "gate_repo_hygiene",
+    "command": [
+      "python",
+      "scripts/ci/rules/governance/check_raw_schema_contract.py"
+    ]
+  },
+  {
+    "rule_id": "deprecated_imports",
+    "gate": "gate_repo_hygiene",
+    "command": [
+      "python",
+      "scripts/ci/rules/governance/check_deprecated_imports.py"
+    ]
+  },
+  {
+    "rule_id": "asgi_entrypoints",
+    "gate": "gate_repo_hygiene",
+    "command": [
+      "python",
+      "scripts/ci/rules/governance/check_asgi_entrypoints.py"
+    ]
+  },
+  {
+    "rule_id": "repository_secrets",
+    "gate": "gate_repo_hygiene",
+    "command": [
+      "python",
+      "scripts/ci/rules/governance/check_repository_secrets.py"
+    ]
+  },
+  {
+    "rule_id": "env_not_tracked",
+    "gate": "gate_repo_hygiene",
+    "command": [
+      "python",
+      "scripts/ci/rules/governance/check_env_not_tracked.py"
+    ]
+  },
+  {
+    "rule_id": "shell_script_policy",
+    "gate": "gate_repo_hygiene",
+    "command": [
+      "python",
+      "scripts/ci/rules/governance/check_shell_script_policy.py"
+    ]
+  },
+  {
+    "rule_id": "rule_catalog_integrity",
+    "gate": "gate_repo_hygiene",
+    "command": [
+      "python",
+      "scripts/ci/rules/governance/check_rule_catalog_integrity.py"
+    ]
+  },
+  {
+    "rule_id": "dataset_seed_paths",
+    "gate": "gate_repo_hygiene",
+    "command": [
+      "python",
+      "scripts/ci/rules/governance/check_dataset_seed_paths.py"
+    ]
+  },
+  {
+    "rule_id": "local_default_dsns",
+    "gate": "gate_repo_hygiene",
+    "command": [
+      "python",
+      "scripts/ci/rules/governance/check_local_default_dsns.py"
+    ]
+  },
+  {
+    "rule_id": "runtime_main_private_shim_dependencies",
+    "gate": "gate_repo_hygiene",
+    "command": [
+      "python",
+      "scripts/ci/rules/governance/check_runtime_main_private_shim_dependencies.py"
+    ]
+  },
+  {
+    "rule_id": "migration_rollback_policy",
+    "gate": "gate_data_migrations",
+    "command": [
+      "python",
+      "scripts/ci/rules/data/check_migration_rollback_policy.py"
+    ]
+  },
+  {
+    "rule_id": "transport_policy",
+    "gate": "gate_security_baseline",
+    "command": [
+      "python",
+      "scripts/ci/rules/security/check_transport_policy.py"
+    ]
+  },
+  {
+    "rule_id": "prod_transport_env",
+    "gate": "gate_security_baseline",
+    "command": [
+      "python",
+      "scripts/ci/rules/security/check_prod_transport_env.py"
+    ]
+  },
+  {
+    "rule_id": "prod_public_port_exposure",
+    "gate": "gate_security_baseline",
+    "command": [
+      "python",
+      "scripts/ci/rules/security/check_prod_public_port_exposure.py"
+    ]
+  },
+  {
+    "rule_id": "request_size_guardrails",
+    "gate": "gate_runtime_contracts",
+    "command": [
+      "python",
+      "scripts/ci/rules/runtime/check_request_size_guardrails.py"
+    ]
+  },
+  {
+    "rule_id": "production_literal_policy",
+    "gate": "gate_security_baseline",
+    "command": [
+      "python",
+      "scripts/ci/rules/security/check_production_literal_policy.py"
+    ]
+  },
+  {
+    "rule_id": "template_env_literals",
+    "gate": "gate_security_baseline",
+    "command": [
+      "python",
+      "scripts/ci/rules/security/check_template_env_literals.py"
+    ]
+  },
+  {
+    "rule_id": "runtime_non_root",
+    "gate": "gate_security_baseline",
+    "command": [
+      "python",
+      "scripts/ci/rules/security/check_runtime_non_root.py"
+    ]
+  },
+  {
+    "rule_id": "digest_pinned_images",
+    "gate": "gate_security_baseline",
+    "command": [
+      "python",
+      "scripts/ci/rules/security/check_digest_pinned_images.py"
+    ]
+  },
+  {
+    "rule_id": "security_audit_events",
+    "gate": "gate_runtime_contracts",
+    "command": [
+      "python",
+      "scripts/ci/rules/runtime/check_security_audit_events.py"
+    ]
+  },
+  {
+    "rule_id": "capacity_alert_mapping",
+    "gate": "gate_operations_performance",
+    "command": [
+      "python",
+      "scripts/ci/rules/governance/check_capacity_alert_mapping.py"
+    ]
+  },
+  {
+    "rule_id": "api_slo_alert_alignment",
+    "gate": "gate_operations_performance",
+    "command": [
+      "python",
+      "scripts/ci/rules/governance/check_api_slo_alert_alignment.py"
+    ]
+  },
+  {
+    "rule_id": "alertmanager_runtime_config",
+    "gate": "gate_operations_performance",
+    "command": [
+      "python",
+      "scripts/ci/rules/governance/check_alertmanager_runtime_config.py"
+    ]
+  },
+  {
+    "rule_id": "observability_ownership_labels",
+    "gate": "gate_operations_performance",
+    "command": [
+      "python",
+      "scripts/ci/rules/governance/check_observability_ownership_labels.py"
+    ]
+  },
+  {
+    "rule_id": "tenant_guardrails",
+    "gate": "gate_runtime_contracts",
+    "command": [
+      "python",
+      "scripts/ci/rules/runtime/check_tenant_guardrails.py"
+    ]
+  },
+  {
+    "rule_id": "write_idempotency_policy",
+    "gate": "gate_runtime_contracts",
+    "command": [
+      "python",
+      "scripts/ci/rules/runtime/check_write_idempotency_policy.py"
+    ]
+  },
+  {
+    "rule_id": "pgadmin_runtime_overrides",
+    "gate": "gate_security_baseline",
+    "command": [
+      "python",
+      "scripts/ci/rules/security/check_pgadmin_runtime_overrides.py"
+    ]
+  },
+  {
+    "rule_id": "weak_password_defaults",
+    "gate": "gate_security_baseline",
+    "command": [
+      "python",
+      "scripts/ci/rules/security/check_weak_password_defaults.py"
+    ]
+  },
+  {
+    "rule_id": "openapi_breaking_changes",
+    "gate": "gate_api_quality",
+    "command": [
+      "python",
+      "scripts/ci/rules/governance/check_openapi_breaking_changes.py",
+      "--baseline",
+      "docs/domains/api/openapi-baseline.json",
+      "--current",
+      "artifacts/openapi-current.json",
+      "--approval-file",
+      "docs/domains/api/breaking-change-approvals.txt"
+    ]
+  },
+  {
+    "rule_id": "operations_readiness",
+    "gate": "gate_governance_release",
+    "command": [
+      "python",
+      "scripts/ci/rules/governance/check_operations_readiness.py"
+    ]
+  },
+  {
+    "rule_id": "performance_thresholds",
+    "gate": "gate_operations_performance",
+    "command": [
+      "python",
+      "scripts/ci/rules/governance/check_performance_thresholds.py",
+      "--artifact",
+      "load-artifacts/api-load-baseline-ci.json",
+      "--expected-commit-sha",
+      "",
+      "--openapi-contract",
+      "artifacts/openapi-current.json"
+    ]
+  },
+  {
+    "rule_id": "alembic_down_revisions",
+    "gate": "gate_data_migrations",
+    "command": [
+      "python",
+      "scripts/ci/rules/data/check_alembic_down_revisions.py",
+      "migrations/versions"
+    ]
+  },
+  {
+    "rule_id": "no_hardcoded_secrets",
+    "gate": "gate_security_baseline",
+    "command": [
+      "python",
+      "scripts/ci/rules/security/check_no_hardcoded_secrets.py"
+    ]
+  },
+  {
+    "rule_id": "no_duplicate_helpers",
+    "gate": "gate_repo_hygiene",
+    "command": [
+      "python",
+      "scripts/ci/rules/governance/check_no_duplicate_helpers.py"
+    ],
+    "mandatory": true,
+    "description": "Detect duplicated helper signatures across CI rule modules during migration."
+  }
+]

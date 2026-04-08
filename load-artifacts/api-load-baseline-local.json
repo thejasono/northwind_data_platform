@@ -1,0 +1,872 @@
+{
+  "budget_thresholds": {
+    "aggregate": {
+      "error_rate_max": {
+        "load": 0.015,
+        "smoke": 0.02,
+        "soak": 0.02,
+        "stress": 0.025
+      },
+      "p95_ms_max": {
+        "load": 150.0,
+        "smoke": 180.0,
+        "soak": 170.0,
+        "stress": 190.0
+      },
+      "p99_ms_max": {
+        "load": 260.0,
+        "smoke": 300.0,
+        "soak": 300.0,
+        "stress": 350.0
+      },
+      "throughput_rps_min": {
+        "load": 1800.0,
+        "smoke": 900.0,
+        "soak": 1200.0,
+        "stress": 1500.0
+      },
+      "timeout_rate_max": {
+        "load": 0.008,
+        "smoke": 0.01,
+        "soak": 0.012,
+        "stress": 0.015
+      }
+    },
+    "critical_routes": {
+      "/api/v1/analytics/daily-revenue": {
+        "error_rate_max": {
+          "load": 0.015,
+          "smoke": 0.02,
+          "soak": 0.02,
+          "stress": 0.025
+        },
+        "min_samples": {
+          "load": 450,
+          "smoke": 80,
+          "soak": 700,
+          "stress": 550
+        },
+        "p99_ms_max": {
+          "load": 280.0,
+          "smoke": 320.0,
+          "soak": 330.0,
+          "stress": 360.0
+        }
+      },
+      "/api/v1/analytics/inventory-risk": {
+        "error_rate_max": {
+          "load": 0.015,
+          "smoke": 0.02,
+          "soak": 0.02,
+          "stress": 0.02
+        },
+        "min_samples": {
+          "load": 300,
+          "smoke": 70,
+          "soak": 500,
+          "stress": 400
+        },
+        "p95_ms_max": {
+          "load": 170.0,
+          "smoke": 200.0,
+          "soak": 220.0,
+          "stress": 240.0
+        }
+      },
+      "/api/v1/inventory/levels": {
+        "error_rate_max": {
+          "load": 0.009,
+          "smoke": 0.012,
+          "soak": 0.014,
+          "stress": 0.016
+        },
+        "min_samples": {
+          "load": 450,
+          "smoke": 80,
+          "soak": 650,
+          "stress": 500
+        },
+        "p95_ms_max": {
+          "load": 110.0,
+          "smoke": 130.0,
+          "soak": 150.0,
+          "stress": 170.0
+        }
+      },
+      "/api/v1/inventory/movements": {
+        "min_samples": {
+          "load": 400,
+          "smoke": 60,
+          "soak": 600,
+          "stress": 500
+        },
+        "p95_ms_max": {
+          "load": 180.0,
+          "smoke": 220.0,
+          "soak": 220.0,
+          "stress": 240.0
+        },
+        "timeout_rate_max": {
+          "load": 0.015,
+          "smoke": 0.02,
+          "soak": 0.02,
+          "stress": 0.025
+        }
+      },
+      "/api/v1/orders": {
+        "error_rate_max": {
+          "load": 0.01,
+          "smoke": 0.015,
+          "soak": 0.015,
+          "stress": 0.02
+        },
+        "min_samples": {
+          "load": 600,
+          "smoke": 100,
+          "soak": 800,
+          "stress": 700
+        },
+        "p95_ms_max": {
+          "load": 120.0,
+          "smoke": 150.0,
+          "soak": 150.0,
+          "stress": 180.0
+        }
+      },
+      "/api/v1/protected/ping": {
+        "error_rate_max": {
+          "load": 0.003,
+          "smoke": 0.005,
+          "soak": 0.004,
+          "stress": 0.005
+        },
+        "min_samples": {
+          "load": 120,
+          "smoke": 30,
+          "soak": 180,
+          "stress": 160
+        },
+        "p95_ms_max": {
+          "load": 40.0,
+          "smoke": 60.0,
+          "soak": 50.0,
+          "stress": 60.0
+        }
+      }
+    },
+    "error_rate_masking_guard_max": {
+      "load": 0.015,
+      "smoke": 0.02,
+      "soak": 0.02,
+      "stress": 0.025
+    },
+    "freshness_hours_max": 24,
+    "min_samples_for_percentiles": {
+      "load": 120,
+      "smoke": 30,
+      "soak": 200,
+      "stress": 150
+    },
+    "min_samples_per_profile": {
+      "load": 4000,
+      "smoke": 800,
+      "soak": 7000,
+      "stress": 5000
+    },
+    "protected_route_exclusions": [
+      "/api/v1/system/contract",
+      "/api/v1/orders/{order_id}",
+      "/api/v1/analytics/cohort-retention",
+      "/api/v1/pipeline/runs"
+    ],
+    "required_edge_scenarios": [
+      "high_offset_pagination",
+      "near_max_payload_size",
+      "idempotent_write_contention"
+    ],
+    "required_profiles": [
+      "smoke",
+      "load",
+      "stress",
+      "soak"
+    ],
+    "required_route_coverage": [
+      "/api/v1/orders",
+      "/api/v1/inventory/movements",
+      "/api/v1/analytics/daily-revenue",
+      "/api/v1/inventory/levels",
+      "/api/v1/analytics/inventory-risk",
+      "/api/v1/protected/ping"
+    ]
+  },
+  "commit_sha": "unknown",
+  "edge_scenarios_executed": [
+    "high_offset_pagination",
+    "near_max_payload_size",
+    "idempotent_write_contention"
+  ],
+  "environment": "ci",
+  "generated_at": "2026-04-07T16:47:06Z",
+  "generated_at_epoch_seconds": 1775580426.111693,
+  "profile_set": [
+    "smoke",
+    "load",
+    "stress",
+    "soak"
+  ],
+  "profiles": [
+    {
+      "aggregate": {
+        "error_rate": 0.0075,
+        "latency_ms": {
+          "mean": 56.49176382675048,
+          "p50": 48.30962519664485,
+          "p95": 115.17705522502253,
+          "p99": 153.53303025249974
+        },
+        "profile_type": "smoke",
+        "rate_limit_429": {
+          "count": 2,
+          "rate": 0.0016666666666666668
+        },
+        "requests": 1200,
+        "sample_size": 1200,
+        "throughput_rps": 330615.9455692253,
+        "timeout_rate": 0.0033333333333333335
+      },
+      "duration_seconds": 0.0036295890022302046,
+      "profile": "smoke",
+      "profile_type": "smoke",
+      "route_metrics": {
+        "/api/v1/analytics/daily-revenue": {
+          "authenticated": true,
+          "error_rate": 0.014925373134328358,
+          "latency_ms": {
+            "mean": 71.6231773200185,
+            "p50": 62.254154088625874,
+            "p95": 107.5832134239525,
+            "p99": 109.99095973067828
+          },
+          "method": "GET",
+          "payload_bytes": 0,
+          "profile_type": "smoke",
+          "rate_limit_429": {
+            "count": 0,
+            "rate": 0.0
+          },
+          "requests": 268,
+          "sample_size": 268,
+          "throughput_rps": 73837.56117712698,
+          "timeout_rate": 0.011194029850746268
+        },
+        "/api/v1/analytics/inventory-risk": {
+          "authenticated": true,
+          "error_rate": 0.00558659217877095,
+          "latency_ms": {
+            "mean": 72.0642697346231,
+            "p50": 69.9669551397325,
+            "p95": 115.17705522502253,
+            "p99": 119.17006969619594
+          },
+          "method": "GET",
+          "payload_bytes": 0,
+          "profile_type": "smoke",
+          "rate_limit_429": {
+            "count": 0,
+            "rate": 0.0
+          },
+          "requests": 179,
+          "sample_size": 179,
+          "throughput_rps": 49316.87854740943,
+          "timeout_rate": 0.0
+        },
+        "/api/v1/inventory/levels": {
+          "authenticated": true,
+          "error_rate": 0.0033783783783783786,
+          "latency_ms": {
+            "mean": 33.623142191553086,
+            "p50": 33.92724736282908,
+            "p95": 53.36364519351489,
+            "p99": 54.44160309474245
+          },
+          "method": "GET",
+          "payload_bytes": 0,
+          "profile_type": "smoke",
+          "rate_limit_429": {
+            "count": 1,
+            "rate": 0.0033783783783783786
+          },
+          "requests": 296,
+          "sample_size": 296,
+          "throughput_rps": 81551.93324040891,
+          "timeout_rate": 0.0
+        },
+        "/api/v1/inventory/movements": {
+          "authenticated": true,
+          "error_rate": 0.017543859649122806,
+          "latency_ms": {
+            "mean": 104.99061860336371,
+            "p50": 95.95093122888599,
+            "p95": 154.90125742567855,
+            "p99": 157.16249832180534
+          },
+          "method": "POST",
+          "payload_bytes": 640,
+          "profile_type": "smoke",
+          "rate_limit_429": {
+            "count": 0,
+            "rate": 0.0
+          },
+          "requests": 114,
+          "sample_size": 114,
+          "throughput_rps": 31408.5148290764,
+          "timeout_rate": 0.008771929824561403
+        },
+        "/api/v1/orders": {
+          "authenticated": true,
+          "error_rate": 0.0035087719298245615,
+          "latency_ms": {
+            "mean": 45.7775291186897,
+            "p50": 46.370223485616464,
+            "p95": 75.01060407653713,
+            "p99": 77.8722368179028
+          },
+          "method": "GET",
+          "payload_bytes": 0,
+          "profile_type": "smoke",
+          "rate_limit_429": {
+            "count": 1,
+            "rate": 0.0035087719298245615
+          },
+          "requests": 285,
+          "sample_size": 285,
+          "throughput_rps": 78521.287072691,
+          "timeout_rate": 0.0
+        },
+        "/api/v1/protected/ping": {
+          "authenticated": true,
+          "error_rate": 0.0,
+          "latency_ms": {
+            "mean": 12.545247922902327,
+            "p50": 12.832650100371632,
+            "p95": 19.02779424519545,
+            "p99": 19.53725404181789
+          },
+          "method": "GET",
+          "payload_bytes": 0,
+          "profile_type": "smoke",
+          "rate_limit_429": {
+            "count": 0,
+            "rate": 0.0
+          },
+          "requests": 58,
+          "sample_size": 58,
+          "throughput_rps": 15979.770702512555,
+          "timeout_rate": 0.0
+        }
+      },
+      "route_mix_weights": {
+        "/api/v1/analytics/daily-revenue": 20,
+        "/api/v1/analytics/inventory-risk": 15,
+        "/api/v1/inventory/levels": 25,
+        "/api/v1/inventory/movements": 10,
+        "/api/v1/orders": 25,
+        "/api/v1/protected/ping": 5
+      }
+    },
+    {
+      "aggregate": {
+        "error_rate": 0.004166666666666667,
+        "latency_ms": {
+          "mean": 53.11164554364945,
+          "p50": 45.79298679158021,
+          "p95": 111.48885934566171,
+          "p99": 149.46786613600165
+        },
+        "profile_type": "load",
+        "rate_limit_429": {
+          "count": 14,
+          "rate": 0.0023333333333333335
+        },
+        "requests": 6000,
+        "sample_size": 6000,
+        "throughput_rps": 398420.5281130789,
+        "timeout_rate": 0.0026666666666666666
+      },
+      "duration_seconds": 0.015059465004014783,
+      "profile": "load",
+      "profile_type": "load",
+      "route_metrics": {
+        "/api/v1/analytics/daily-revenue": {
+          "authenticated": true,
+          "error_rate": 0.007186858316221766,
+          "latency_ms": {
+            "mean": 68.50366486076533,
+            "p50": 63.46711351957931,
+            "p95": 106.45885887847474,
+            "p99": 109.80108094803451
+          },
+          "method": "GET",
+          "payload_bytes": 0,
+          "profile_type": "load",
+          "rate_limit_429": {
+            "count": 0,
+            "rate": 0.0
+          },
+          "requests": 974,
+          "sample_size": 974,
+          "throughput_rps": 64676.93239702315,
+          "timeout_rate": 0.006160164271047228
+        },
+        "/api/v1/analytics/inventory-risk": {
+          "authenticated": true,
+          "error_rate": 0.0031496062992125984,
+          "latency_ms": {
+            "mean": 71.58699446625882,
+            "p50": 68.13136304646825,
+            "p95": 114.8304198279925,
+            "p99": 119.02979999200656
+          },
+          "method": "GET",
+          "payload_bytes": 0,
+          "profile_type": "load",
+          "rate_limit_429": {
+            "count": 1,
+            "rate": 0.0015748031496062992
+          },
+          "requests": 635,
+          "sample_size": 635,
+          "throughput_rps": 42166.172558634185,
+          "timeout_rate": 0.0031496062992125984
+        },
+        "/api/v1/inventory/levels": {
+          "authenticated": true,
+          "error_rate": 0.002066115702479339,
+          "latency_ms": {
+            "mean": 32.27187077573609,
+            "p50": 32.63127913409126,
+            "p95": 52.39379886297468,
+            "p99": 54.324893082824254
+          },
+          "method": "GET",
+          "payload_bytes": 0,
+          "profile_type": "load",
+          "rate_limit_429": {
+            "count": 6,
+            "rate": 0.004132231404958678
+          },
+          "requests": 1452,
+          "sample_size": 1452,
+          "throughput_rps": 96417.7678033651,
+          "timeout_rate": 0.0006887052341597796
+        },
+        "/api/v1/inventory/movements": {
+          "authenticated": true,
+          "error_rate": 0.008305647840531562,
+          "latency_ms": {
+            "mean": 99.38505299785065,
+            "p50": 98.30640795602933,
+            "p95": 153.12535417825217,
+            "p99": 157.84270653435829
+          },
+          "method": "POST",
+          "payload_bytes": 640,
+          "profile_type": "load",
+          "rate_limit_429": {
+            "count": 3,
+            "rate": 0.0049833887043189366
+          },
+          "requests": 602,
+          "sample_size": 602,
+          "throughput_rps": 39974.85965401225,
+          "timeout_rate": 0.0033222591362126247
+        },
+        "/api/v1/orders": {
+          "authenticated": true,
+          "error_rate": 0.003933136676499509,
+          "latency_ms": {
+            "mean": 47.270172845433116,
+            "p50": 45.908265852792894,
+            "p95": 76.89169091761727,
+            "p99": 79.30050629711216
+          },
+          "method": "GET",
+          "payload_bytes": 0,
+          "profile_type": "load",
+          "rate_limit_429": {
+            "count": 4,
+            "rate": 0.0019665683382497543
+          },
+          "requests": 2034,
+          "sample_size": 2034,
+          "throughput_rps": 135064.55903033377,
+          "timeout_rate": 0.0024582104228121925
+        },
+        "/api/v1/protected/ping": {
+          "authenticated": true,
+          "error_rate": 0.0,
+          "latency_ms": {
+            "mean": 12.057664563534956,
+            "p50": 12.357352708791081,
+            "p95": 19.167728495695343,
+            "p99": 19.702654317721596
+          },
+          "method": "GET",
+          "payload_bytes": 0,
+          "profile_type": "load",
+          "rate_limit_429": {
+            "count": 0,
+            "rate": 0.0
+          },
+          "requests": 303,
+          "sample_size": 303,
+          "throughput_rps": 20120.236669710484,
+          "timeout_rate": 0.0
+        }
+      },
+      "route_mix_weights": {
+        "/api/v1/analytics/daily-revenue": 16,
+        "/api/v1/analytics/inventory-risk": 10,
+        "/api/v1/inventory/levels": 25,
+        "/api/v1/inventory/movements": 10,
+        "/api/v1/orders": 34,
+        "/api/v1/protected/ping": 5
+      }
+    },
+    {
+      "aggregate": {
+        "error_rate": 0.00475,
+        "latency_ms": {
+          "mean": 59.513438275256206,
+          "p50": 51.11071266577693,
+          "p95": 124.81338567023293,
+          "p99": 154.1041083702949
+        },
+        "profile_type": "stress",
+        "rate_limit_429": {
+          "count": 17,
+          "rate": 0.002125
+        },
+        "requests": 8000,
+        "sample_size": 8000,
+        "throughput_rps": 583758.4248867685,
+        "timeout_rate": 0.002
+      },
+      "duration_seconds": 0.013704299002711195,
+      "profile": "stress",
+      "profile_type": "stress",
+      "route_metrics": {
+        "/api/v1/analytics/daily-revenue": {
+          "authenticated": true,
+          "error_rate": 0.005034612964128383,
+          "latency_ms": {
+            "mean": 66.39294219423142,
+            "p50": 63.499470142418524,
+            "p95": 105.80576460113252,
+            "p99": 108.87839875345104
+          },
+          "method": "GET",
+          "payload_bytes": 0,
+          "profile_type": "stress",
+          "rate_limit_429": {
+            "count": 2,
+            "rate": 0.0012586532410320957
+          },
+          "requests": 1589,
+          "sample_size": 1589,
+          "throughput_rps": 115949.01714313439,
+          "timeout_rate": 0.0031466331025802393
+        },
+        "/api/v1/analytics/inventory-risk": {
+          "authenticated": true,
+          "error_rate": 0.0062724014336917565,
+          "latency_ms": {
+            "mean": 74.63689020970637,
+            "p50": 73.86686196677942,
+            "p95": 116.17780405942335,
+            "p99": 118.99460060965978
+          },
+          "method": "GET",
+          "payload_bytes": 0,
+          "profile_type": "stress",
+          "rate_limit_429": {
+            "count": 3,
+            "rate": 0.002688172043010753
+          },
+          "requests": 1116,
+          "sample_size": 1116,
+          "throughput_rps": 81434.30027170421,
+          "timeout_rate": 0.002688172043010753
+        },
+        "/api/v1/inventory/levels": {
+          "authenticated": true,
+          "error_rate": 0.0,
+          "latency_ms": {
+            "mean": 31.470162452569138,
+            "p50": 31.564556347568573,
+            "p95": 52.479198984316085,
+            "p99": 54.493742805797716
+          },
+          "method": "GET",
+          "payload_bytes": 0,
+          "profile_type": "stress",
+          "rate_limit_429": {
+            "count": 1,
+            "rate": 0.0006811989100817438
+          },
+          "requests": 1468,
+          "sample_size": 1468,
+          "throughput_rps": 107119.67096672203,
+          "timeout_rate": 0.0
+        },
+        "/api/v1/inventory/movements": {
+          "authenticated": true,
+          "error_rate": 0.009722222222222222,
+          "latency_ms": {
+            "mean": 98.96718552094889,
+            "p50": 94.06164981993378,
+            "p95": 153.84910094642407,
+            "p99": 159.19618229037602
+          },
+          "method": "POST",
+          "payload_bytes": 640,
+          "profile_type": "stress",
+          "rate_limit_429": {
+            "count": 5,
+            "rate": 0.003472222222222222
+          },
+          "requests": 1440,
+          "sample_size": 1440,
+          "throughput_rps": 105076.51647961834,
+          "timeout_rate": 0.004861111111111111
+        },
+        "/api/v1/orders": {
+          "authenticated": true,
+          "error_rate": 0.004373177842565598,
+          "latency_ms": {
+            "mean": 46.09097781352777,
+            "p50": 45.737985456346664,
+            "p95": 76.63448951227085,
+            "p99": 79.40941771910211
+          },
+          "method": "GET",
+          "payload_bytes": 0,
+          "profile_type": "stress",
+          "rate_limit_429": {
+            "count": 5,
+            "rate": 0.0024295432458697765
+          },
+          "requests": 2058,
+          "sample_size": 2058,
+          "throughput_rps": 150171.8548021212,
+          "timeout_rate": 0.00048590864917395527
+        },
+        "/api/v1/protected/ping": {
+          "authenticated": true,
+          "error_rate": 0.0,
+          "latency_ms": {
+            "mean": 11.392624956247946,
+            "p50": 10.845130035934115,
+            "p95": 19.177336691816162,
+            "p99": 19.75967791734
+          },
+          "method": "GET",
+          "payload_bytes": 0,
+          "profile_type": "stress",
+          "rate_limit_429": {
+            "count": 1,
+            "rate": 0.00303951367781155
+          },
+          "requests": 329,
+          "sample_size": 329,
+          "throughput_rps": 24007.065223468355,
+          "timeout_rate": 0.0
+        }
+      },
+      "route_mix_weights": {
+        "/api/v1/analytics/daily-revenue": 20,
+        "/api/v1/analytics/inventory-risk": 14,
+        "/api/v1/inventory/levels": 18,
+        "/api/v1/inventory/movements": 18,
+        "/api/v1/orders": 26,
+        "/api/v1/protected/ping": 4
+      }
+    },
+    {
+      "aggregate": {
+        "error_rate": 0.0029,
+        "latency_ms": {
+          "mean": 54.601696470941064,
+          "p50": 47.87238904950628,
+          "p95": 115.9798286832045,
+          "p99": 150.8670559790769
+        },
+        "profile_type": "soak",
+        "rate_limit_429": {
+          "count": 23,
+          "rate": 0.0023
+        },
+        "requests": 10000,
+        "sample_size": 10000,
+        "throughput_rps": 575071.0383813413,
+        "timeout_rate": 0.001
+      },
+      "duration_seconds": 0.017389156004355755,
+      "profile": "soak",
+      "profile_type": "soak",
+      "route_metrics": {
+        "/api/v1/analytics/daily-revenue": {
+          "authenticated": true,
+          "error_rate": 0.002794857462269424,
+          "latency_ms": {
+            "mean": 64.50349739137066,
+            "p50": 63.12790704244566,
+            "p95": 105.16748858834457,
+            "p99": 109.33749464180143
+          },
+          "method": "GET",
+          "payload_bytes": 0,
+          "profile_type": "soak",
+          "rate_limit_429": {
+            "count": 5,
+            "rate": 0.002794857462269424
+          },
+          "requests": 1789,
+          "sample_size": 1789,
+          "throughput_rps": 102880.20876642196,
+          "timeout_rate": 0.0011179429849077697
+        },
+        "/api/v1/analytics/inventory-risk": {
+          "authenticated": true,
+          "error_rate": 0.003711952487008166,
+          "latency_ms": {
+            "mean": 71.9876526464409,
+            "p50": 72.93765546552083,
+            "p95": 115.29276102241514,
+            "p99": 119.02124442992258
+          },
+          "method": "GET",
+          "payload_bytes": 0,
+          "profile_type": "soak",
+          "rate_limit_429": {
+            "count": 4,
+            "rate": 0.002969561989606533
+          },
+          "requests": 1347,
+          "sample_size": 1347,
+          "throughput_rps": 77462.06886996668,
+          "timeout_rate": 0.0014847809948032665
+        },
+        "/api/v1/inventory/levels": {
+          "authenticated": true,
+          "error_rate": 0.0013477088948787063,
+          "latency_ms": {
+            "mean": 32.10666341833354,
+            "p50": 31.824664169317558,
+            "p95": 52.864871978109704,
+            "p99": 54.577379355997124
+          },
+          "method": "GET",
+          "payload_bytes": 0,
+          "profile_type": "soak",
+          "rate_limit_429": {
+            "count": 4,
+            "rate": 0.0017969451931716084
+          },
+          "requests": 2226,
+          "sample_size": 2226,
+          "throughput_rps": 128010.81314368658,
+          "timeout_rate": 0.0004492362982929021
+        },
+        "/api/v1/inventory/movements": {
+          "authenticated": true,
+          "error_rate": 0.006584362139917695,
+          "latency_ms": {
+            "mean": 97.60626683111808,
+            "p50": 97.77939559487552,
+            "p95": 154.04161889659306,
+            "p99": 158.74428514723346
+          },
+          "method": "POST",
+          "payload_bytes": 640,
+          "profile_type": "soak",
+          "rate_limit_429": {
+            "count": 4,
+            "rate": 0.0032921810699588477
+          },
+          "requests": 1215,
+          "sample_size": 1215,
+          "throughput_rps": 69871.13116333298,
+          "timeout_rate": 0.0016460905349794238
+        },
+        "/api/v1/orders": {
+          "authenticated": true,
+          "error_rate": 0.0026481297583581596,
+          "latency_ms": {
+            "mean": 45.92029599917401,
+            "p50": 45.65187548105932,
+            "p95": 76.47618410260593,
+            "p99": 79.255362251488
+          },
+          "method": "GET",
+          "payload_bytes": 0,
+          "profile_type": "soak",
+          "rate_limit_429": {
+            "count": 6,
+            "rate": 0.0019860973187686196
+          },
+          "requests": 3021,
+          "sample_size": 3021,
+          "throughput_rps": 173728.96069500322,
+          "timeout_rate": 0.0009930486593843098
+        },
+        "/api/v1/protected/ping": {
+          "authenticated": true,
+          "error_rate": 0.0,
+          "latency_ms": {
+            "mean": 12.105916863107119,
+            "p50": 12.44799701306854,
+            "p95": 19.10078106262884,
+            "p99": 19.70682016804297
+          },
+          "method": "GET",
+          "payload_bytes": 0,
+          "profile_type": "soak",
+          "rate_limit_429": {
+            "count": 0,
+            "rate": 0.0
+          },
+          "requests": 402,
+          "sample_size": 402,
+          "throughput_rps": 23117.85574292992,
+          "timeout_rate": 0.0
+        }
+      },
+      "route_mix_weights": {
+        "/api/v1/analytics/daily-revenue": 18,
+        "/api/v1/analytics/inventory-risk": 13,
+        "/api/v1/inventory/levels": 23,
+        "/api/v1/inventory/movements": 12,
+        "/api/v1/orders": 30,
+        "/api/v1/protected/ping": 4
+      }
+    }
+  ],
+  "scenario_metadata": {
+    "load": {
+      "description": "steady-state concurrency validation",
+      "profile": "load"
+    },
+    "soak": {
+      "description": "long-duration stability validation",
+      "profile": "soak"
+    },
+    "stress": {
+      "description": "peak-concurrency saturation validation",
+      "profile": "stress"
+    }
+  },
+  "source": "scripts/load/run_api_load_tests.py",
+  "tool": "synthetic-load-harness",
+  "tool_version": "1.0"
+}
