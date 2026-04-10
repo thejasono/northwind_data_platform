@@ -228,15 +228,14 @@ curl -i "http://${HOST_IP}:${API_HOST_PORT:-8000}/ready"
 - **Production Mode (HTTPS):** See [External Device (LAN) Access — Production Mode](docs/domains/operations/external_device_access_production.md) for TLS/mTLS and SAN certificate requirements.
 
 ## 3) Quick-Links
-- **Public hosted environment:** Not currently published.
-- **Local API (host-local only):** http://localhost:8000
+- **Local API (loopback interface only, `127.0.0.1`):** http://127.0.0.1:8000
 - **LAN/subnet clients:** http://<host-lan-ip>:8000
 - **Example LAN readiness URL:** http://192.168.1.42:8000/ready
-- **Local health endpoints (host-local only):**
-  - http://localhost:8000/health
-  - http://localhost:8000/ready
+- **Local health endpoints (loopback interface only):**
+  - http://127.0.0.1:8000/health
+  - http://127.0.0.1:8000/ready
 
-**Important:** Remote devices must not use `localhost`; use the API host's LAN IP or DNS name.
+**Important:** Remote devices must not use the loopback interface (`127.0.0.1`); use the API host's LAN IP or DNS name.
 
 If you deploy your own hosted instance, replace this section with your deployment URL(s).
 
