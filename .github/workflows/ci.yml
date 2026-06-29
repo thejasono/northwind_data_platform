@@ -79,7 +79,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Checkout
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
 
       - name: Validate PR review fields
         env:
@@ -145,7 +145,7 @@ jobs:
         # (tradeoff: less deterministic behavior over time).
         
         # `# v4` is a human-readable note for the action's major release family.
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
 
       - name: Guard PR template filename collisions
         run: ./scripts/ci/bin/check_pr_template_duplicates.sh
@@ -208,7 +208,7 @@ jobs:
         #
         # `list-files: shell` means matched filenames are also exposed in a shell-safe format,
         # so later shell steps can log or process them safely.
-        uses: dorny/paths-filter@de90cc6fb38fc0963ad72b210f1f284cd68cea36 # v3
+        uses: dorny/paths-filter@fbd0ab8f3e69293af611ebaee6363fc25e6d187d # v3
         with:
           # (Your filter configuration goes here in the real file)
           list-files: shell 
@@ -371,7 +371,7 @@ jobs:
     steps:
       # Check out repository files into the runner workspace.
       - name: Checkout
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
 
       - name: Materialize CI env files
         run: ./scripts/ci/bin/materialize_ci_env_files.sh
@@ -379,7 +379,7 @@ jobs:
       # Install/select the requested Python runtime for this matrix leg.
       # Install/select the requested Python runtime for this specific matrix leg.
       - name: Set up Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: ${{ matrix.python-version }}
 
@@ -388,7 +388,7 @@ jobs:
       # Important: this cache speeds up `pip install`, but does not replace it.
       # Each GitHub Actions job starts on a fresh ephemeral VM, so dependencies must still be installed every run.
       - name: Cache pip
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         # Cache key design:
         # - runner.os: separate caches per OS (Linux/Windows/macOS are not interchangeable)
         # - matrix.python-version: separate caches per interpreter (e.g., 3.10 vs 3.11)
@@ -472,7 +472,7 @@ jobs:
 
       - name: Upload rule parity diagnostics
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: ci-rule-parity-results
           path: artifacts/ci_rule_parity_results.json
@@ -502,17 +502,17 @@ jobs:
         python-version: ["3.10", "3.11"] # Run this job on both Python versions.
     steps:
       - name: Checkout
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         # Check out repository contents into the runner workspace.
 
       - name: Set up Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: ${{ matrix.python-version }}
           # Install and activate the matrix-selected Python version.
 
       - name: Cache pip
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/pip
           key: ${{ runner.os }}-pip-${{ matrix.python-version }}-${{ hashFiles('requirements.txt') }}
@@ -576,21 +576,21 @@ jobs:
       RATE_LIMIT_REDIS_DSN: redis://localhost:56379/0
     steps:
       - name: Checkout 
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         # copy over the repo
 
       - name: Materialize CI env files
         run: ./scripts/ci/bin/materialize_ci_env_files.sh
 
       - name: Set up Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         # set up python
         with:
           python-version: "3.11"
           # In this workflow, heavy integration/dbt runs on one Python version to control cost/time. Multi-version coverage is already handled in lint and unit-tests matrix (3.10, 3.11), so this job is deep validation once rather than deep validation across all interpreters.
 
       - name: Cache pip
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/pip
           key: ${{ runner.os }}-pip-3.11-${{ hashFiles('requirements.txt', 'requirements-dev.txt') }}
@@ -602,7 +602,7 @@ jobs:
         run: pip install -r requirements-dev.txt
 
       - name: Cache dbt packages
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: dbt/dbt_packages
           key: ${{ runner.os }}-dbt-${{ hashFiles('dbt_project.yml') }}
@@ -635,7 +635,7 @@ jobs:
 
       - name: Upload DR rehearsal artifacts
         if: always()
-        uses: actions/upload-artifact@65462800fd760344b1a7b4382951275a0abb4808 # v4
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v4
         with:
           name: dr-rehearsal-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
@@ -689,7 +689,7 @@ jobs:
       # Persist coverage outputs for download after run completion/failure.
       - name: Upload coverage artifacts
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: coverage-report
           path: |
@@ -742,7 +742,7 @@ jobs:
       # Persist dbt execution artifacts for debugging.
       - name: Upload dbt logs
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: dbt-logs
           path: |
@@ -770,13 +770,13 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Checkout
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
 
       - name: Materialize CI env files
         run: ./scripts/ci/bin/materialize_ci_env_files.sh
 
       - name: Set up Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.11"
 
@@ -793,7 +793,7 @@ jobs:
 
       - name: Upload API load baseline artifact
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: api-load-baseline
           path: load-artifacts/api-load-baseline-ci.json
@@ -805,13 +805,13 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
 
       - name: Materialize CI env files
         run: ./scripts/ci/bin/materialize_ci_env_files.sh
 
       - name: Set up Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.11"
 
@@ -819,7 +819,7 @@ jobs:
         run: pip install -r requirements.txt
 
       - name: Download load baseline artifact
-        uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v4
         with:
           name: api-load-baseline
           path: load-artifacts
@@ -843,7 +843,7 @@ jobs:
 
       - name: Upload load baseline artifact
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: api-load-baseline
           path: load-artifacts/api-load-baseline-ci.json
@@ -863,17 +863,17 @@ jobs:
     timeout-minutes: 15 # Hard stop to prevent long-running scans from blocking the pipeline.
     steps:
       - name: Checkout
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         # Fetch repository contents into the runner workspace for scanners to read.
 
       - name: Set up Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.11"
         # Use a pinned interpreter version for reproducible scanner/runtime behavior.
 
       - name: Cache pip
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/pip
           key: ${{ runner.os }}-pip-3.11-${{ hashFiles('requirements.txt') }}
@@ -899,7 +899,7 @@ jobs:
         run: cyclonedx-py requirements --input-file requirements.lock --output-file sbom-python.cdx.json
 
       - name: Run Trivy dependency scan (fail on HIGH/CRITICAL)
-        uses: aquasecurity/trivy-action@6e6d72d35f1dbd065e35eb4f46f9a1f2a2f5d0f2 # v0.28.0
+        uses: aquasecurity/trivy-action@6e7b7d1fd3e4fef0c5fa8cce1229c54b2c9bd0d8 # v0.28.0
         with:
           scan-type: fs
           scan-ref: .
@@ -912,7 +912,7 @@ jobs:
 
       - name: Upload security artifacts
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: security-scan-artifacts
           path: |
@@ -936,7 +936,7 @@ jobs:
     timeout-minutes: 25
     steps:
       - name: Checkout
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
 
       - name: Verify requirements lock consistency
         run: ./scripts/ci/bin/verify_requirements_lock.sh
@@ -1024,13 +1024,13 @@ jobs:
       RATE_LIMIT_REDIS_DSN: redis://localhost:56379/0
     steps:
       - name: Checkout
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
 
       - name: Materialize CI env files
         run: ./scripts/ci/bin/materialize_ci_env_files.sh
 
       - name: Set up Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.11"
 
@@ -1066,10 +1066,10 @@ jobs:
       RUN_DATE: "2024-01-15"
     steps:
       - name: Checkout
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
 
       - name: Set up Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.11"
 
@@ -1130,7 +1130,7 @@ jobs:
 
       - name: Upload scheduled-check simulation artifacts
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: scheduled-check-simulation-artifacts
           path: |
@@ -1153,10 +1153,10 @@ jobs:
       RATE_LIMIT_REDIS_DSN: redis://localhost:56379/0
     steps:
       - name: Checkout
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
 
       - name: Set up Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.11"
 
